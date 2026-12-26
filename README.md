@@ -1,4 +1,10 @@
-# parlioSDR V2 [ESP32 based Software-Defined-Radio TX, with optional software-DUC]
+# parlioSDR V3 [ESP32 based Software-Defined-Radio TX, with optional software-DUC]
+
+Original author: radiolab81. Extensions by CPG-Archive:
+
+- **v1** (RL81): initial version
+- **v2** (RL81): software-DUC
+- **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local 
 
 Baseband/RF over Ethernet - powered by ESP32-P4 PARLIO/Parallel IO Interface (DMA - driven).
 
