@@ -9,7 +9,7 @@ Original author: radiolab81. Extensions by CPG-Archive:
 
 - **v1** (RL81): initial version
 - **v2** (RL81): software-DUC
-- **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local 
+- **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local (see Changes December 2026 below) 
 
 For high-speed connection of a DAC/ADC in SDR applications, some new MCUs from espressif, like ESP32-P4, offers the PARLIO/Parallel IO Interface.
 https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/parlio/index.html
