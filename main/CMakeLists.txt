@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "duc.c" "duc_proto.c" "sdr_dsp.c" "sdr_plan.c"
+idf_component_register(SRCS "main.c" "duc.c" "duc_proto.c" "sdr_dsp.c" "sdr_plan.c" "usb_net.c"
                     INCLUDE_DIRS "."
                     REQUIRES esp_eth esp_netif esp_event nvs_flash esp_mm esp_driver_parlio esp_driver_gpio lwip driver ip101 esp_timer esp_hw_support)
 

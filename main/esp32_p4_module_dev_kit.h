@@ -15,10 +15,10 @@
 #define SD6 6
 #define SD7 20
 
-#define SD8 45
+#define SD8 48   // war 45: GPIO45 schaltet auf dem DEV-KIT die SD-Karten-Versorgung (Q1-Gate, 10k nach GND)
 #define SD9 27
-#define SD10 46
-#define SD11 54
+#define SD10 46  // braucht 3,3 V auf LDO-Kanal 4 (siehe app_main)
+#define SD11 26  // war 54: GPIO54 ist die Reset-Leitung des ESP32-C6
 #define SD12 25
 #define SD13 32
 #define SD14 36

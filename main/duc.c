@@ -118,6 +118,8 @@ typedef struct {
     double   shift_hz;
     int      n, bits, cores;
     float    load_pct, lead_ms, gain, peak;
+    float    load0_pct, split;
+    float    parse_pct, idle_pct;   /* Diagnose: Protokoll-Parser (net-Task, Core 1), dsp_task wartet auf Daten */  /* Zwei Cores: Auslastung des Mischer-Workers auf Core 0, aktueller Mischer-Anteil von Core 1 */
     uint32_t underruns;
     bool     output_running;
     bool     configured;
@@ -249,6 +251,11 @@ static esp_err_t out_open(const sdr_plan_t *pl, int bits, bool offset_binary)
         .clk_out_gpio_num = s_hw.clk_pin,
         .valid_gpio_num = -1,
         .output_clk_freq_hz = pl->fs_out,
+        /* AD9744 uebernimmt die Daten mit der STEIGENDEN Taktflanke. Standard (0) waere PARLIO_SAMPLE_EDGE_NEG:
+         * die Daten wechseln dann genau an der steigenden Flanke -> Setup/Hold verletzt, Bitfehler = Rauschen.
+         * Mit POS wechseln die Daten an der fallenden Flanke (halbe Taktperiode Reserve). Liegt ein
+         * invertierender Treiber zwischen ESP und DAC, hier PARLIO_SAMPLE_EDGE_NEG eintragen. */
+        .sample_edge = PARLIO_SAMPLE_EDGE_POS,
         .trans_queue_depth = 2,
         .max_transfer_size = o.ring_bytes,
     };
@@ -287,36 +294,74 @@ static bool sleep_ms_stoppable(int ms)
     return !stopping();
 }
 
-/* n Samples (aus Stage) in den Ring schreiben; bremst auf lead_target/high. */
-static void ring_put(const uint8_t *src, size_t n)
+/* Ring in drei Schritten, damit beide Cores ihren Teil eines Blocks selbst in den Ring kopieren koennen:
+ *   ring_reserve(n)          - bremst auf lead_target/high, behandelt Underruns (nur dsp_task)
+ *   ring_write_at(pos, ...)  - kopiert an die absolute Sampleposition pos (beliebiger Core, disjunkte Bereiche)
+ *   ring_commit(n)           - Schreibzeiger weiterschalten, ggf. DMA starten (nur dsp_task)            */
+static void ring_reserve(size_t n)
 {
-    if (o.dma_started) {
-        for (;;) {
-            int64_t lead = (int64_t)o.s_wr - played_now();
-            if (lead <= o.lead_high || stopping()) break;
-            int ms = (int)((lead - o.lead_target) * 1000 / o.fs_out);
-            if (ms < 1) ms = 1;
-            if (ms > 20) ms = 20;
-            vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1);   /* tick-unabhaengig (FREERTOS_HZ=100 -> 10 ms) */
-        }
-        int64_t pn = played_now();
-        int64_t lead = (int64_t)o.s_wr - pn;
-        if (lead * 1000000 / (int64_t)o.fs_out < LEAD_MIN_US) {          /* Underrun */
-            uint64_t neu = (uint64_t)(pn + o.lead_target / 2);
-            ring_silence(o.s_wr, neu - o.s_wr);                           /* Veraltetes (letzte Umdrehung) loeschen */
-            o.underruns++;
-            o.s_wr = neu;
-        }
+    (void)n;
+    if (!o.dma_started) return;
+    for (;;) {
+        int64_t lead = (int64_t)o.s_wr - played_now();
+        if (lead <= o.lead_high || stopping()) break;
+        int ms = (int)((lead - o.lead_target) * 1000 / o.fs_out);
+        if (ms < 1) ms = 1;
+        if (ms > 20) ms = 20;
+        vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1);   /* tick-unabhaengig (FREERTOS_HZ=100 -> 10 ms) */
     }
-    while (n && !stopping()) {
-        uint64_t idx = o.s_wr % o.ring_samples;
+    int64_t pn = played_now();
+    int64_t lead = (int64_t)o.s_wr - pn;
+    if (lead * 1000000 / (int64_t)o.fs_out < LEAD_MIN_US) {          /* Underrun */
+        uint64_t neu = (uint64_t)(pn + o.lead_target / 2);
+        ring_silence(o.s_wr, neu - o.s_wr);                           /* Veraltetes (letzte Umdrehung) loeschen */
+        o.underruns++;
+        o.s_wr = neu;
+    }
+}
+
+static void ring_write_at(uint64_t pos, const uint8_t *src, size_t n)
+{
+    while (n) {
+        uint64_t idx = pos % o.ring_samples;
         uint64_t seg = o.ring_samples - idx;
         if (seg > n) seg = n;
         memcpy(o.ring + idx * o.bps, src, seg * o.bps);
         msync_c2m(o.ring + idx * o.bps, seg * o.bps);
-        o.s_wr += seg; src += seg * o.bps; n -= seg;
+        pos += seg; src += seg * o.bps; n -= seg;
     }
+}
+
+static void ring_commit(size_t n)
+{
+    o.s_wr += n;
     if (!o.dma_started && (int64_t)o.s_wr >= o.prefill) out_start_dma();
+}
+
+/* n Samples (aus Stage) in den Ring schreiben; bremst auf lead_target/high. */
+static void ring_put(const uint8_t *src, size_t n)
+{
+    ring_reserve(n);
+    if (stopping()) return;
+    ring_write_at(o.s_wr, src, n);
+    ring_commit(n);
+}
+
+/* Datenpause (Client verbunden, sendet aber nichts): Der DMA liest den Ring endlos im Kreis. Ohne Nachschub
+ * spielte er nach Ablauf des Vorsprungs immer wieder die letzte Ringumdrehung ab (ca. 0,5 s) - ein pulsierendes
+ * Stoergeraeusch. Deshalb hier den Schreibzeiger mit Stille vor dem Lesezeiger halten.
+ * Rueckgabe: true, wenn Stille geschrieben wurde. */
+static bool ring_keep_silent(void)
+{
+    if (!o.dma_started) return false;
+    int64_t pn = played_now();
+    int64_t lead = (int64_t)o.s_wr - pn;
+    if (lead >= o.lead_target / 2) return false;
+    uint64_t neu = (uint64_t)(pn + o.lead_target);
+    if (neu <= o.s_wr) return false;
+    ring_silence(o.s_wr, neu - o.s_wr);
+    o.s_wr = neu;
+    return true;
 }
 
 static void drain_and_wait(void)
@@ -331,16 +376,21 @@ static void drain_and_wait(void)
 }
 
 /* ---- Mischer-Worker (Core 0) fuer die Zwei-Core-Variante ------------------ */
-typedef struct { const sdr_dsp_t *d; size_t first, count; void *out; } mixjob_t;
+typedef struct { sdr_dsp_t *d; size_t first, count; void *out; uint64_t ring_pos; } mixjob_t;
 static volatile mixjob_t s_job;
+static volatile uint32_t s_c0_cycles;
+static volatile uint32_t s_net_cycles;   /* laufende Summe der Parser-Zeit im net-Task (Takte, laeuft ueber) */    /* laufende Summe der Worker-Rechenzeit auf Core 0 (Takte, laeuft ueber) */
 
 static void mix_worker(void *arg)
 {
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        mixjob_t j = { s_job.d, s_job.first, s_job.count, s_job.out };
-        sdr_dsp_mix(j.d, j.first, j.count, j.out);
+        mixjob_t j = { s_job.d, s_job.first, s_job.count, s_job.out, s_job.ring_pos };
+        uint32_t c0 = esp_cpu_get_cycle_count();
+        size_t m = sdr_dsp_mix(j.d, j.first, j.count, j.out);
+        ring_write_at(j.ring_pos, (const uint8_t *)j.out, m);   /* eigenen Teil selbst in den Ring kopieren */
+        s_c0_cycles += (uint32_t)(esp_cpu_get_cycle_count() - c0);
         xTaskNotifyGive(S.dsp_hdl);
     }
 }
@@ -379,8 +429,8 @@ static bool apply_cfg(dctx_t *c, uint32_t fs, double shift)
     }
     if (!c->valid || c->fs != fs || c->n != pl.n || need_open) {
         const bool fast = fs >= SDR_FAST_FS_HZ;
-        sdr_dsp_cfg_t dc = { .bits = bits, .offset_binary = S.cfg.offset, .hold = fast ? pl.n / 2 : pl.n / 4,
-                             .phase_inc = sdr_phase_inc(shift, pl.fs_out), .fast = fast };
+        sdr_dsp_cfg_t dc = { .bits = bits, .offset_binary = S.cfg.offset, .hold = pl.n / 4,
+                             .phase_inc = sdr_phase_inc(shift, pl.fs_out), .fast = fast, .fs = fs };
         S.dsp->agc = S.cfg.agc; S.dsp->manual_gain = S.cfg.gain;
         sdr_dsp_init(S.dsp, &dc);
         c->valid = true; c->fs = fs; c->n = pl.n;
@@ -412,11 +462,11 @@ static bool apply_cfg(dctx_t *c, uint32_t fs, double shift)
         ESP_LOGW(TAG, "Hinweis: Abstand zu Nyquist gering (Fs_out < %.1f x fmax)", SDR_NYQ_FACTOR);
 
     float est = sdr_est_load_pct(fs, pl.fs_out, fast, cpu_mhz);
-    ESP_LOGI(TAG, "Filter: %s, geschaetzte DSP-Last %.0f %% eines Cores", fast ? "FAST (1 Halbband)" : "HQ (2 Halbbaender)", est);
+    ESP_LOGI(TAG, "Filter: %s, geschaetzte DSP-Last %.0f %% eines Cores", fast ? "FAST (2 kurze Halbbaender)" : "HQ (2 Halbbaender)", est);
     c->use2 = (S.cfg.cores == 2) || (S.cfg.cores == 0 && est >= DUC_AUTO_2CORE_PCT);
     c->split = 0.0f;
     if (c->use2) {
-        c->split = sdr_est_split(fs, pl.fs_out, fast);
+        c->split = sdr_est_split(fs, pl.fs_out, fast);   /* nur fuer die Log-Ausgabe; im Betrieb regelt dsp_task den Anteil */
         double fc_, mc_;
         sdr_est_cycles(fs, pl.fs_out, fast, &fc_, &mc_);
         float l1 = (float)((fc_ + c->split * mc_) / (cpu_mhz * 1e6) * 100.0);
@@ -424,6 +474,10 @@ static bool apply_cfg(dctx_t *c, uint32_t fs, double shift)
         ESP_LOGI(TAG, "2 Cores: Core 1 = Filter + %.0f %% Mischer (~%.0f %%), Core 0 = %.0f %% Mischer (~%.0f %%)",
                  c->split * 100.0f, l1, (1.0f - c->split) * 100.0f, l0);
         if (l1 > 90.0f || l0 > 90.0f) ESP_LOGW(TAG, "Auch mit 2 Cores zu hohe Last - Underruns wahrscheinlich");
+        /* Die Bloecke laufen nacheinander ab (Filter auf Core 1 -> Mischen + Ring-Kopie auf beiden Cores),
+         * die Blockzeit ist also Filter + max(Teil Core 1, Teil Core 0). dsp_task regelt den Anteil pro Block
+         * so nach, dass beide Cores gleichzeitig fertig werden (Startwert: Modell). */
+        ESP_LOGI(TAG, "Mischer-Aufteilung: adaptiv auf gleiche Endzeit beider Cores, Start %.0f %% auf Core 1", c->split * 100.0f);
     } else if (est > 85.0f) {
         ESP_LOGW(TAG, "Last > 85 %%: Underruns sehr wahrscheinlich ('duc cores 2' oder niedrigeres 'duc maxrate')");
     }
@@ -443,16 +497,32 @@ static void dsp_task(void *arg)
     double   pend_shift = 0.0;
     bool     dirty = false, cfg_ok = false, warned_nocfg = false;
     bool     natural_end = false;
+    bool     in_pause = false;          /* Datenpause: Ring wird mit Stille gefuellt */
     int64_t  win_start = esp_timer_get_time(), last_rest = win_start;
     uint64_t busy64 = 0;
+    uint32_t c0_last = s_c0_cycles, net_last = s_net_cycles;
+    int64_t  idle_us = 0;                /* Zeit, in der dsp_task auf Daten aus dem Netz wartet */
     const uint32_t cpu_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
     S.dsp_hdl = xTaskGetCurrentTaskHandle();
 
     for (;;) {
         msg_t m;
-        if (xQueueReceive(S.msg_q, &m, pdMS_TO_TICKS(100)) != pdTRUE) {
+        int64_t tq = esp_timer_get_time();
+        /* 10 ms statt 100 ms: in einer Datenpause muss Stille nachgeschoben werden, bevor der Vorsprung
+         * (Ziel 60 ms) aufgebraucht ist. */
+        BaseType_t got_msg = xQueueReceive(S.msg_q, &m, pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
+        idle_us += esp_timer_get_time() - tq;
+        if (got_msg != pdTRUE) {
             if (stopping()) break;
+            if (ring_keep_silent() && !in_pause) {
+                in_pause = true;
+                ESP_LOGI(TAG, "Datenpause - Ausgang auf Stille");
+            }
             continue;
+        }
+        if (in_pause && m.type == MSG_DATA) {
+            in_pause = false;
+            ESP_LOGI(TAG, "Daten wieder da");
         }
         if (m.type == MSG_END)   { natural_end = true; break; }
         if (m.type == MSG_SHIFT) { pend_shift = duc_ftw_to_hz_signed(m.val); dirty = true; continue; }
@@ -487,18 +557,51 @@ static void dsp_task(void *arg)
                 busy64 += (uint32_t)(esp_cpu_get_cycle_count() - c0);    /* reine DSP-Zeit (ohne Pacing-Schlaf) */
             } else {
                 size_t nbb = sdr_dsp_filter(S.dsp, iq + 2 * done, k);
-                /* 64er-Raster: Teilbereiche liegen auf Cacheline-Grenzen im Stage-Puffer */
-                size_t j0 = nbb < 256 ? nbb : ((size_t)((float)nbb * c.split)) & ~(size_t)63;
+                outn = nbb * (size_t)c.hold;
+                uint32_t c1 = esp_cpu_get_cycle_count();
+                busy64 += (uint32_t)(c1 - c0);
+                ring_reserve(outn);                                        /* Pacing-Schlaf zaehlt nicht als Last */
+                if (stopping()) break;
+                c0 = esp_cpu_get_cycle_count();
+                const uint64_t base = o.s_wr;
+                /* Aufteilungspunkt so legen, dass die Grenze im Ring auf einer 64-Byte-Cacheline liegt
+                 * (beide Cores schreiben und synchronisieren ihren Teil selbst). */
+                size_t j0 = nbb;
+                if (nbb >= 256) {
+                    const uint64_t step = 64 / (uint64_t)c.bps;            /* Samples je Cacheline */
+                    uint64_t pos = base + (uint64_t)((float)nbb * c.split) * (uint64_t)c.hold;
+                    pos = (pos + step - 1) / step * step;
+                    while ((pos - base) % (uint64_t)c.hold) pos += step;
+                    if (pos - base < outn) j0 = (size_t)((pos - base) / (uint64_t)c.hold);
+                }
                 if (j0 < nbb) {
                     s_job.d = S.dsp; s_job.first = j0; s_job.count = nbb - j0;
                     s_job.out = S.stage + j0 * (size_t)c.hold * (size_t)c.bps;
+                    s_job.ring_pos = base + (uint64_t)j0 * (uint64_t)c.hold;
                     xTaskNotifyGive(S.mix_hdl);
                 }
-                if (j0) sdr_dsp_mix(S.dsp, 0, j0, S.stage);
+                if (j0) {
+                    size_t m = sdr_dsp_mix(S.dsp, 0, j0, S.stage);
+                    ring_write_at(base, S.stage, m);
+                }
                 busy64 += (uint32_t)(esp_cpu_get_cycle_count() - c0);
-                if (j0 < nbb) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);    /* Wartezeit zaehlt nicht als Last */
+                if (j0 < nbb) {
+                    /* Regelung: wartet Core 1 auf Core 0, bekommt Core 1 mehr; war Core 0 schon fertig, weniger. */
+                    if (ulTaskNotifyTake(pdTRUE, 0)) {
+                        c.split -= 0.01f;
+                    } else {
+                        uint32_t w0 = esp_cpu_get_cycle_count();
+                        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);           /* Wartezeit zaehlt nicht als Last */
+                        uint32_t w = esp_cpu_get_cycle_count() - w0;
+                        if (w > (uint32_t)cpu_mhz * 20u) c.split += 0.01f; /* > 20 us gewartet */
+                    }
+                    if (c.split < 0.0f) c.split = 0.0f;
+                    if (c.split > 0.9f) c.split = 0.9f;
+                }
                 sdr_dsp_commit(S.dsp, nbb);
-                outn = nbb * (size_t)c.hold;
+                ring_commit(outn);
+                done += k;
+                continue;
             }
             ring_put(S.stage, outn);
             done += k;
@@ -512,10 +615,20 @@ static void dsp_task(void *arg)
         }
         if (now - win_start > 500000) {
             float load = (float)((double)busy64 / ((double)(now - win_start) * cpu_mhz)) * 100.0f;
+            uint32_t c0_now = s_c0_cycles;
+            float load0 = (float)((double)(uint32_t)(c0_now - c0_last) / ((double)(now - win_start) * cpu_mhz)) * 100.0f;
+            c0_last = c0_now;
+            uint32_t net_now = s_net_cycles;
+            float parse = (float)((double)(uint32_t)(net_now - net_last) / ((double)(now - win_start) * cpu_mhz)) * 100.0f;
+            net_last = net_now;
+            float idle = (float)((double)idle_us / (double)(now - win_start)) * 100.0f;
+            idle_us = 0;
             float lead = o.dma_started ? (float)(((int64_t)o.s_wr - played_now()) * 1000.0 / o.fs_out) : 0.0f;
             portENTER_CRITICAL(&s_mux);
             s_st.load_pct = load; s_st.lead_ms = lead; s_st.underruns = o.underruns;
             s_st.gain = S.dsp->gain; s_st.peak = S.dsp->last_peak; s_st.output_running = o.dma_started;
+            s_st.load0_pct = c.use2 ? load0 : 0.0f; s_st.split = c.split;
+            s_st.parse_pct = parse; s_st.idle_pct = idle;
             portEXIT_CRITICAL(&s_mux);
             win_start = now; busy64 = 0;
         }
@@ -528,6 +641,14 @@ static void dsp_task(void *arg)
             int64_t lead = (int64_t)o.s_wr - played_now();
             uint64_t free_s = o.ring_samples - (lead > 0 ? lead : 0) - (o.fs_out / 500);
             ring_silence(o.s_wr, free_s);      /* Stille hinter den letzten Daten, restlicher Vorsprung wird noch abgespielt */
+            /* Den Rest ausspielen lassen und danach auch diesen Bereich loeschen. Sonst bleiben die letzten
+             * ca. 60..100 ms Signal im Ring stehen, und der DMA spielt sie bei jeder Ringumdrehung (ca. 0,5 s)
+             * erneut ab - ein pulsierendes Stoergeraeusch nach dem Ende des Stroms. */
+            for (int t = 0; t < 200 && !stopping(); t++) {          /* max. ca. 2 s */
+                if ((int64_t)o.s_wr - played_now() < -(int64_t)(o.fs_out / 500)) break;   /* + 2 ms Reserve */
+                vTaskDelay(pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
+            }
+            ring_silence(0, o.ring_samples);
         } else {
             ring_silence(0, o.ring_samples);   /* sofort Stille */
         }
@@ -632,8 +753,10 @@ void duc_serve_client(int sock)
             }
             size_t used = 0, got = 0;
             duc_event_t ev;
+            uint32_t pc0 = esp_cpu_get_cycle_count();
             duc_feed_t r = duc_proto_feed(&S.proto, rx + off, (size_t)n - off, &used,
                                           cur + 2 * fill, RAW_SAMPLES - fill, &got, &ev);
+            s_net_cycles += (uint32_t)(esp_cpu_get_cycle_count() - pc0);
             off += used; fill += got;
 
             /* Daten vor einem Befehl oder bei vollem Block abliefern (Reihenfolge Daten <-> Befehl bleibt erhalten) */
@@ -732,8 +855,8 @@ static void status_text(char *reply, size_t n)
                      set.cores == 0 ? "auto" : set.cores == 1 ? "1" : "2", set.maxrate / 1e6, hint);
     if (w > 0 && (size_t)w < n && s_active && st.configured)
         snprintf(reply + w, n - (size_t)w,
-                 "     fs=%u Hz, shift=%.3f kHz, N=%d, PARLIO %.3f MHz, %d Bit, %d Core(s), Last %.0f%%, Vorsprung %.1f ms, Underruns %u, Gain %.2f, Peak %.2f, I/Q-Paare %llu, verworfen %u\n",
-                 (unsigned)st.fs, st.shift_hz / 1e3, st.n, st.fs_out / 1e6, st.bits, st.cores, st.load_pct, st.lead_ms,
+                 "     fs=%u Hz, shift=%.3f kHz, N=%d, PARLIO %.3f MHz, %d Bit, %d Core(s), Last C1 %.0f%% / C0 %.0f%% (Mischer auf C1 %.0f%%), Parser %.0f%%, DSP wartet auf Daten %.0f%%, Vorsprung %.1f ms, Underruns %u, Gain %.2f, Peak %.2f, I/Q-Paare %llu, verworfen %u\n",
+                 (unsigned)st.fs, st.shift_hz / 1e3, st.n, st.fs_out / 1e6, st.bits, st.cores, st.load_pct, st.load0_pct, st.split * 100.0f, st.parse_pct, st.idle_pct, st.lead_ms,
                  (unsigned)st.underruns, st.gain, st.peak, (unsigned long long)S.proto.n_pairs, (unsigned)S.dropped_iq);
 }
 

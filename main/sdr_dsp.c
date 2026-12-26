@@ -16,12 +16,16 @@
 #ifndef SDR_HB2_BETA
 #define SDR_HB2_BETA 4.0
 #endif
+#ifndef SDR_HB2F_BETA
+#define SDR_HB2F_BETA 6.0
+#endif
 typedef struct { int16_t c, s; } lut_t;
 
 static lut_t   s_lut[SDR_LUT_SIZE];
 static int32_t s_g1[SDR_HB1_K];   /* Q15, Summe = 16384 (HQ-Satz)   */
 static int32_t s_g2[SDR_HB2_K];
 static int32_t s_g1f[3];          /* leichter Satz fuer hohe fs      */
+static int32_t s_g2f[SDR_HB2F_K]; /* FAST: Halbband 2               */
 
 static bool    s_init;
 
@@ -38,7 +42,7 @@ static double bessel_i0(double x)
 /* Halbband-Halbschritt-Interpolator: g_k = sinc(k+1/2) * Kaiser, Summe g = 1/2 */
 static void design_hb(int32_t *g, int K, double beta)
 {
-    double v[8], sum = 0.0;
+    double v[16], sum = 0.0;
     for (int k = 0; k < K; k++) {
         double x = k + 0.5;
         double sinc = sin(M_PI * x) / (M_PI * x);
@@ -67,6 +71,7 @@ void sdr_dsp_global_init(void)
     design_hb(s_g1, SDR_HB1_K, SDR_HB1_BETA);
     design_hb(s_g2, SDR_HB2_K, SDR_HB2_BETA);
     design_hb(s_g1f, 3, 4.0);
+    design_hb(s_g2f, SDR_HB2F_K, SDR_HB2F_BETA);
     s_init = true;
 }
 
@@ -85,6 +90,12 @@ void sdr_dsp_init(sdr_dsp_t *d, const sdr_dsp_cfg_t *cfg)
     /* Zeitkonstanten wie im PC-Code pro 1024 Samples: 0.95 / 0.98 */
     d->a_peak = 0.05f;
     d->a_gain = 0.02f;
+    /* Mit bekannter Eingangsrate: feste Zeitkonstanten in Sekunden. Sonst regelt die AGC bei hohen
+     * Raten (z. B. 1,25 MS/s: ~40 ms) so schnell, dass sie der AM-Modulation folgt (Pumpen/Ruckeln). */
+    if (cfg->fs > 0) {
+        d->k_peak = 1.0f / ((float)cfg->fs * SDR_AGC_TAU_PEAK_S);
+        d->k_gain = 1.0f / ((float)cfg->fs * SDR_AGC_TAU_GAIN_S);
+    }
 }
 
 void sdr_dsp_set_phase_inc(sdr_dsp_t *d, uint32_t inc) { d->cfg.phase_inc = inc; }
@@ -190,11 +201,14 @@ static inline __attribute__((always_inline)) void run_filters(sdr_dsp_t *d, cons
     memmove(s1Q, s1Q + n2, H2 * sizeof(int16_t));
 }
 
-/* FAST (hohe fs): Gain + ein Halbband (fs->2fs) direkt nach bb (2fs); danach lineare Rampe x(N/2). */
+/* FAST (hohe fs): Gain + kurzes Halbband 1 (fs->2fs) nach s1. Halbband 2 (2fs->4fs) rechnet
+ * sdr_dsp_mix() fuer seinen Teilbereich selbst (hb2_range), so verteilt es sich auf beide Cores.
+ * Frueher folgte hier nur eine lineare Rampe x(N/2): deren Spiegel (bei 2fs) lagen nur 20..45 dB
+ * unter starken Sendern und fielen in das Nutzband. */
 static inline __attribute__((always_inline)) void run_fast(sdr_dsp_t *d, const int16_t *iq, size_t n,
         int32_t gq, const int K1, const int32_t *g1)
 {
-    const int H1 = 2 * K1 - 1;
+    const int H1 = 2 * K1 - 1, H2 = 2 * SDR_HB2F_K - 1;
     int16_t *inI = d->in_I, *inQ = d->in_Q;
     for (size_t i = 0; i < n; i++) {
         int32_t a = (iq[2*i]   * gq) >> 12;
@@ -202,21 +216,64 @@ static inline __attribute__((always_inline)) void run_fast(sdr_dsp_t *d, const i
         inI[H1 + i] = (int16_t)clampi(a, SDR_BB_LIM);
         inQ[H1 + i] = (int16_t)clampi(b, SDR_BB_LIM);
     }
-    int16_t *bb = d->bb;
+    int16_t *s1I = d->s1_I, *s1Q = d->s1_Q;
     for (size_t p = K1 - 1; p < n + K1 - 1; p++) {
         int32_t aI = 0, aQ = 0;
         for (int k = 0; k < K1; k++) {
             aI += g1[k] * (inI[p - k] + inI[p + 1 + k]);
             aQ += g1[k] * (inQ[p - k] + inQ[p + 1 + k]);
         }
-        size_t o = 4 * (p - (K1 - 1));
-        bb[o]     = inI[p];
-        bb[o + 1] = inQ[p];
-        bb[o + 2] = (int16_t)clampi(aI >> 15, SDR_BB_LIM);
-        bb[o + 3] = (int16_t)clampi(aQ >> 15, SDR_BB_LIM);
+        size_t o = H2 + 2 * (p - (K1 - 1));
+        s1I[o]     = inI[p];
+        s1Q[o]     = inQ[p];
+        s1I[o + 1] = (int16_t)(aI >> 15);
+        s1Q[o + 1] = (int16_t)(aQ >> 15);
     }
     memmove(inI, inI + n, H1 * sizeof(int16_t));
     memmove(inQ, inQ + n, H1 * sizeof(int16_t));
+}
+
+/* Halbband 2 fuer die bb-Paare [q0, q0+cnt) aus s1 (gleiche Rechnung wie die HB2-Schleife in run_filters, aber mit dem FAST-Satz s_g2f).
+ * Liest nur s1, schreibt nur bb[q0..q0+cnt): zwei Cores duerfen disjunkte Bereiche gleichzeitig rechnen. */
+static inline __attribute__((always_inline)) void hb2_pair(const sdr_dsp_t *d, size_t q, int16_t *dst)
+{
+    const int K2 = SDR_HB2F_K;
+    const int16_t *s1I = d->s1_I, *s1Q = d->s1_Q;
+    const size_t p = (q >> 1) + (K2 - 1);
+    if (!(q & 1)) {
+        dst[0] = (int16_t)clampi(s1I[p], SDR_BB_LIM);
+        dst[1] = (int16_t)clampi(s1Q[p], SDR_BB_LIM);
+    } else {
+        int32_t aI = 0, aQ = 0;
+        for (int k = 0; k < K2; k++) {
+            aI += s_g2f[k] * (s1I[p - k] + s1I[p + 1 + k]);
+            aQ += s_g2f[k] * (s1Q[p - k] + s1Q[p + 1 + k]);
+        }
+        dst[0] = (int16_t)clampi(aI >> 15, SDR_BB_LIM);
+        dst[1] = (int16_t)clampi(aQ >> 15, SDR_BB_LIM);
+    }
+}
+
+static void SDR_HOT hb2_range(sdr_dsp_t *d, size_t q0, size_t cnt)
+{
+    const int K2 = SDR_HB2F_K;
+    const int16_t *s1I = d->s1_I, *s1Q = d->s1_Q;
+    int16_t *bb = d->bb;
+    size_t q = q0, end = q0 + cnt;
+    if (q < end && (q & 1)) { hb2_pair(d, q, bb + 2 * q); q++; }
+    for (; q + 1 < end; q += 2) {                     /* Paarweise: Durchreichwert + gefilterter Wert */
+        const size_t p = (q >> 1) + (K2 - 1);
+        int32_t aI = 0, aQ = 0;
+        for (int k = 0; k < K2; k++) {
+            aI += s_g2f[k] * (s1I[p - k] + s1I[p + 1 + k]);
+            aQ += s_g2f[k] * (s1Q[p - k] + s1Q[p + 1 + k]);
+        }
+        bb[2*q]     = (int16_t)clampi(s1I[p], SDR_BB_LIM);
+        bb[2*q + 1] = (int16_t)clampi(s1Q[p], SDR_BB_LIM);
+        bb[2*q + 2] = (int16_t)clampi(aI >> 15, SDR_BB_LIM);
+        bb[2*q + 3] = (int16_t)clampi(aQ >> 15, SDR_BB_LIM);
+    }
+    if (q < end) hb2_pair(d, q, bb + 2 * q);
 }
 
 /* ---- Hauptfunktion ------------------------------------------------------ */
@@ -238,7 +295,10 @@ size_t SDR_HOT sdr_dsp_filter(sdr_dsp_t *d, const int16_t *iq, size_t n)
     float g;
     if (d->agc) {
         float a_p = d->a_peak, a_g = d->a_gain;
-        if (n != 1024) {                      /* Zeitkonstante pro Sample-Anzahl */
+        if (d->k_peak > 0.0f) {               /* Zeitkonstanten in Sekunden (Blockdauer n / fs) */
+            a_p = 1.0f - expf(-(float)n * d->k_peak);
+            a_g = 1.0f - expf(-(float)n * d->k_gain);
+        } else if (n != 1024) {               /* altes Verhalten: Zeitkonstante pro Sample-Anzahl */
             float f = (float)n / 1024.0f;
             a_p = 1.0f - powf(1.0f - d->a_peak, f);
             a_g = 1.0f - powf(1.0f - d->a_gain, f);
@@ -259,16 +319,27 @@ size_t SDR_HOT sdr_dsp_filter(sdr_dsp_t *d, const int16_t *iq, size_t n)
 
     if (d->cfg.fast) run_fast(d, iq, n, gq, 3, s_g1f);
     else             run_filters(d, iq, n, gq, SDR_HB1_K, s_g1, SDR_HB2_K, s_g2);
-    return (d->cfg.fast ? 2 : 4) * n;      /* Anzahl 4fs- bzw. 2fs-Basisbandwerte in d->bb */
+    d->nbb = 4 * n;
+    return 4 * n;                          /* Anzahl 4fs-Basisbandwerte (FAST: bb fuellt erst sdr_dsp_mix) */
 }
 
-size_t SDR_HOT sdr_dsp_mix(const sdr_dsp_t *d, size_t first, size_t count, void *out)
+size_t SDR_HOT sdr_dsp_mix(sdr_dsp_t *d, size_t first, size_t count, void *out)
 {
     const int M = d->cfg.hold;
     const uint32_t inc = d->cfg.phase_inc;
     uint32_t ph = d->phase + inc * (uint32_t)(first * (size_t)M);
-    int32_t pI = first ? d->bb[2 * (first - 1)]     : d->prevI;
-    int32_t pQ = first ? d->bb[2 * (first - 1) + 1] : d->prevQ;
+    int32_t pI, pQ;
+    if (d->cfg.fast) {
+        hb2_range(d, first, count);                 /* Halbband 2 fuer genau diesen Teilbereich */
+        if (first) {                                /* Rampen-Startwert selbst rechnen: bb[first-1] gehoert evtl. dem anderen Core */
+            int16_t t[2];
+            hb2_pair(d, first - 1, t);
+            pI = t[0]; pQ = t[1];
+        } else { pI = d->prevI; pQ = d->prevQ; }
+    } else {
+        pI = first ? d->bb[2 * (first - 1)]     : d->prevI;
+        pQ = first ? d->bb[2 * (first - 1) + 1] : d->prevQ;
+    }
     const int16_t *bb = d->bb + 2 * first;
     if (d->cfg.bits == 8)
         mix8(bb, count, M, d->recipM, inc, ph, pI, pQ, d->shift,
@@ -284,6 +355,11 @@ void sdr_dsp_commit(sdr_dsp_t *d, size_t nbb)
     d->phase += d->cfg.phase_inc * (uint32_t)(nbb * (size_t)d->cfg.hold);
     d->prevI = d->bb[2 * (nbb - 1)];
     d->prevQ = d->bb[2 * (nbb - 1) + 1];
+    if (d->cfg.fast) {                              /* HB2-Verlauf erst jetzt weiterschieben (beide Cores fertig) */
+        const size_t n2 = nbb / 2, H2 = 2 * SDR_HB2F_K - 1;
+        memmove(d->s1_I, d->s1_I + n2, H2 * sizeof(int16_t));
+        memmove(d->s1_Q, d->s1_Q + n2, H2 * sizeof(int16_t));
+    }
 }
 
 size_t SDR_HOT sdr_dsp_process(sdr_dsp_t *d, const int16_t *iq, size_t n, void *out)
@@ -302,9 +378,12 @@ size_t SDR_HOT sdr_dsp_process(sdr_dsp_t *d, const int16_t *iq, size_t n, void *
  *   kalibriert. */
 void sdr_est_cycles(uint32_t fs, uint32_t fs_out, bool fast, double *filter_cps, double *mix_cps)
 {
-    double ins_in = fast ? 97.0 : (12 + 81 + 110);   /* FAST an Messung kalibriert (65 % @ 1,25 Msps/5 MS/s) */
+    /* FAST: Gain + HB1(K=3) ~70 Instr./Eingangssample im Filterschritt; HB2(K=5) ~40 Instr. je 4fs-Wert
+     * laeuft im Mischschritt (wird mit diesem auf beide Cores verteilt). Alter FAST-Wert (97, mit
+     * Rampe x(N/2)) war gegen Messung kalibriert; die neuen Werte sind geschaetzt. */
+    double ins_in = fast ? 70.0 : (12 + 81 + 110);
     *filter_cps = (double)fs * ins_in * 1.2;
-    *mix_cps    = (double)fs_out * 19.0 * 1.2;
+    *mix_cps    = (double)fs_out * 19.0 * 1.2 + (fast ? (double)fs * 4.0 * 40.0 * 1.2 : 0.0);
 }
 
 float sdr_est_load_pct(uint32_t fs, uint32_t fs_out, bool fast, uint32_t cpu_mhz)

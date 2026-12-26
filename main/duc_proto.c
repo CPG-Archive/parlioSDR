@@ -52,6 +52,23 @@ duc_feed_t duc_proto_feed(duc_proto_t *p, const uint8_t *in, size_t n, size_t *u
     duc_feed_t ret = DUC_FEED_DONE;
 
     while (u < n) {
+        /* Schneller Pfad fuer den Normalfall: ausgerichtet (kein halbes Wort, kein offenes I) und
+         * die naechsten 4 Bytes sind ein I- und ein Q-Wort -> direkt als Paar uebernehmen.
+         * Ergebnis bit-identisch zum langsamen Pfad darunter, aber ohne Zustandszugriffe je Byte. */
+        if (!p->have_lo && !p->have_i) {
+            size_t c0 = cnt;
+            while (u + 4 <= n && cnt < iq_cap) {
+                const uint16_t w0 = (uint16_t)(in[u]     | ((uint16_t)in[u + 1] << 8));
+                const uint16_t w1 = (uint16_t)(in[u + 2] | ((uint16_t)in[u + 3] << 8));
+                if ((w0 >> 14) != DUC_TAG_I || (w1 >> 14) != DUC_TAG_Q) break;
+                iq[2 * cnt]     = (int16_t)(uint16_t)(w0 << 2);
+                iq[2 * cnt + 1] = (int16_t)(uint16_t)(w1 << 2);
+                cnt++;
+                u += 4;
+            }
+            p->n_pairs += cnt - c0;
+            if (u >= n) break;
+        }
         /* Platz fuer ein weiteres Paar sicherstellen, bevor ein Wort verbraucht wird */
         if (cnt >= iq_cap) { ret = DUC_FEED_FULL; break; }
 

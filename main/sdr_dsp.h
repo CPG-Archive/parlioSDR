@@ -1,6 +1,8 @@
 /*
  * sdr_dsp.h - Integer-DSP-Kette: I/Q (int16) -> x4 Halbband-Interpolation
  *             -> lineare Rampe x(N/4) -> LUT-NCO-Mischer -> reelles HF-Signal (8/16 Bit)
+ *             FAST (fs >= SDR_FAST_FS_HZ): kurzes Halbband 1 (fs->2fs) + Halbband 2 (2fs->4fs, K=SDR_HB2F_K),
+ *             Halbband 2 wird im Mischschritt je Teilbereich gerechnet (verteilt sich auf beide Cores)
  *
  * Reines C ohne IDF-Abhaengigkeit (auf dem Host testbar).
  */
@@ -24,17 +26,30 @@ extern "C" {
 #ifndef SDR_HB2_K
 #define SDR_HB2_K       3                   /* Halbband 2: 6 Stuetzstellen             */
 #endif
+#ifndef SDR_HB2F_K
+#define SDR_HB2F_K      5                   /* FAST: Halbband 2 (2fs->4fs), 10 Stuetzstellen, Kaiser beta 6:
+                                             * Spiegel im Band >= ca. 66 dB gedaempft (K=3: nur ca. 47 dB) */
+#endif
+#define SDR_HB2_HIST    (2 * (SDR_HB2F_K > SDR_HB2_K ? SDR_HB2F_K : SDR_HB2_K) - 1)
 #define SDR_FAST_FS_HZ  600000              /* ab dieser WAV-Rate: FAST-Modus (1 Halbband) */
 #define SDR_AGC_TARGET  0.5f                /* AGC-Ziel: Peak = 50 % Vollaussteuerung  */
+#ifndef SDR_AGC_TAU_PEAK_S
+#define SDR_AGC_TAU_PEAK_S 0.5f             /* AGC: Zeitkonstante der Spitzenwert-Haltung in s */
+#endif
+#ifndef SDR_AGC_TAU_GAIN_S
+#define SDR_AGC_TAU_GAIN_S 2.0f             /* AGC: Zeitkonstante der Verstaerkung in s         */
+#endif
 
 typedef struct {
     int      bits;            /* DAC-Aufloesung 8, 10, 12, 14 oder 16. Ausgabe bei 8 Bit als uint8_t, sonst als
                                * uint16_t, RECHTSBUENDIG (Bit 0 = LSB des DAC), wie im COHIRADIAStreamer.
                                * Hinweis: shift = 30 - bits ergibt fuer jede Breite den vollen Aussteuerbereich. */
     bool     offset_binary;   /* true: Offset-Binary (Mitte = 1 << (bits-1)); false: Zweierkomplement (vorzeichenerweitert in 16 Bit) */
-    int      hold;            /* Rampenlaenge: N/4 (HQ: 2 Halbbaender) bzw. N/2 (fast: 1 Halbband) */
+    int      hold;            /* Rampenlaenge: N/4 (HQ und FAST, beide liefern 4*fs)             */
     uint32_t phase_inc;       /* NCO: shift_hz / fs_out * 2^32                 */
-    bool     fast;            /* nur 1 Halbband (fs >= SDR_FAST_FS_HZ; Bilder liegen >= 1,5*fs entfernt) */
+    bool     fast;            /* fs >= SDR_FAST_FS_HZ: kurzes Halbband 1 (K=3), Halbband 2 im Mischschritt */
+    uint32_t fs;              /* Eingangsrate in Hz: AGC-Zeitkonstanten in Sekunden (SDR_AGC_TAU_*).
+                               * 0 = altes Verhalten (Zeitkonstanten pro 1024 Samples, ratenabhaengig) */
 } sdr_dsp_cfg_t;
 
 typedef struct {
@@ -47,13 +62,15 @@ typedef struct {
     bool     agc;
     float    manual_gain;     /* 1.0 = Eingangs-Vollaussteuerung -> DAC-Vollaussteuerung */
     float    gain, peak_hold, a_peak, a_gain;
+    float    k_peak, k_gain;  /* 1 / (fs * tau): Glaettung pro Sample, 0 = ratenabhaengig wie frueher */
     bool     first;
     float    last_peak;       /* letzter Blockpeak (0..1), fuer status */
+    size_t   nbb;             /* bb-Werte des aktuellen Blocks */
     /* Filterzustand + Arbeitspuffer */
     int16_t  in_I[2 * SDR_HB1_K - 1 + SDR_BLOCK_MAX];
     int16_t  in_Q[2 * SDR_HB1_K - 1 + SDR_BLOCK_MAX];
-    int16_t  s1_I[2 * SDR_HB2_K - 1 + 2 * SDR_BLOCK_MAX];
-    int16_t  s1_Q[2 * SDR_HB2_K - 1 + 2 * SDR_BLOCK_MAX];
+    int16_t  s1_I[SDR_HB2_HIST + 2 * SDR_BLOCK_MAX];
+    int16_t  s1_Q[SDR_HB2_HIST + 2 * SDR_BLOCK_MAX];
     int16_t  bb[2 * 4 * SDR_BLOCK_MAX];   /* I,Q @ 4*fs */
 } sdr_dsp_t;
 
@@ -79,7 +96,7 @@ size_t sdr_dsp_process(sdr_dsp_t *d, const int16_t *iq, size_t n_iq, void *out);
  *   sdr_dsp_commit(d, nbb)                    -> Phase/Rampenzustand weiterschalten (nach allen mix-Aufrufen)
  * Fuer 64-Byte-Ausrichtung der Teilbereiche im Ausgabepuffer: first = Vielfaches von 64. */
 size_t sdr_dsp_filter(sdr_dsp_t *d, const int16_t *iq, size_t n_iq);
-size_t sdr_dsp_mix(const sdr_dsp_t *d, size_t first, size_t count, void *out);
+size_t sdr_dsp_mix(sdr_dsp_t *d, size_t first, size_t count, void *out);   /* FAST: rechnet bb[first..] selbst (Halbband 2) */
 void   sdr_dsp_commit(sdr_dsp_t *d, size_t nbb);
 
 /* Geschaetzte Auslastung eines Cores in % (Modell aus Instruktionszaehlung). */
