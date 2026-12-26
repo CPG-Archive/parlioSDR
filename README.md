@@ -180,7 +180,7 @@ gcc -O2 -I main -o test/host_duc test/host_duc.c main/duc_proto.c main/sdr_dsp.c
 
 ## Changes December 2026 (ESP32-P4 rev 3.1, Waveshare ESP32-P4-Module-DEV-KIT, 14-bit AD9744)
 
-Tested with the COHIRADIAStreamer I/Q engine at 1.25 MSps, medium wave (shift 1.125 MHz, N = 4, PARLIO 5 MHz).
+Tested with the COHI-Player at 1.25 MSps, medium wave (shift 1.125 MHz, N = 4, PARLIO 5 MHz).
 After these changes the DUC runs without underruns and the audio quality comes close to the STEMlab.
 
 **Hardware / pins**
@@ -285,12 +285,12 @@ ping -c 3 192.168.7.1
 echo -n "ip" | nc -w 1 192.168.7.1 5000
 ```
 
-Throughput: measured approx. 16.7 MiB/s (approx. 140 Mbit/s) via USB with the Raspberry Pi 4 - more than Ethernet
+Throughput: measured approx. 16.7 MiB/s (approx. 140 Mbit/s) via USB with the Raspberry Pi 5 - more than Ethernet
 (IP101, 100 Mbit/s, approx. 11 MiB/s), far below the 480 Mbit/s of the bus. The limit is the processing per network
 packet in the ESP32 (approx. 12,000 packets/s), not the USB transfers. Raw mode with 16-bit words therefore works up
 to **5 MSps** (9.5 MiB/s, tested with the COHI-Player, `smisdr_format: 14`, `smisdr_offset: true`); at 10 MSps
 (19 MiB/s) the playback stutters - use `smisdr_format: 8` there (9.5 MiB/s). DUC mode needs 4 bytes per I/Q pair
-(1.25 MSps = 4.8 MiB/s, tested for 2 h 47 min via USB: 5 underruns). 2.5 MSps in DUC mode did not work properly
+(1.25 MSps = 4.8 MiB/s). 2.5 MSps in DUC mode did not work properly
 (like with the STEMlab; most likely the live upconverter on the Raspberry Pi).
 
 Measure the throughput (the ESP32 accepts at most its output rate, 12.5 MSps x 2 bytes = 25 MByte/s):
@@ -301,8 +301,4 @@ echo -n "width 16"  | nc -w 1 192.168.7.1 5000
 echo -n "rate 12.5" | nc -w 1 192.168.7.1 5000
 timeout 20 pv -a /dev/zero | nc 192.168.7.1 1234
 ```
-
-## Using with GNU Radio
-
-parlioSDR shares its DNA with our sister-project smiSDR (for the Raspberry Pi), so see https://github.com/radiolab81/smisdr#using-with-gnu-radio
 
