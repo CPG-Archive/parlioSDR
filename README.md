@@ -1,12 +1,15 @@
-> ## **New (experimental): software DUC instead of an FPGA.**
-> Branch [`feature/software-duc`](https://github.com/radiolab81/parlioSDR/tree/feature/software-duc) lets the ESP32-P4
-> do the up-conversion itself: I/Q in, mixed RF out via PARLIO. The default `raw` mode is unchanged.
-> 
-# parlioSDR  [ESP32 based Software-Defined-Radio TX]
+# parlioSDR V3 [ESP32 based Software-Defined-Radio TX, with optional software-DUC]
 
 Baseband/RF over Ethernet - powered by ESP32-P4 PARLIO/Parallel IO Interface (DMA - driven).
 
-![main01](https://github.com/radiolab81/parlioSDR/blob/main/www/schematic.jpg)
+![main01](/www/schematic.jpg)
+
+
+Original author: radiolab81. Extensions by CPG-Archive:
+
+- **v1** (RL81): initial version
+- **v2** (RL81): software-DUC
+- **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local (see Changes December 2026 below) 
 
 For high-speed connection of a DAC/ADC in SDR applications, some new MCUs from espressif, like ESP32-P4, offers the PARLIO/Parallel IO Interface.
 https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/parlio/index.html
@@ -16,7 +19,7 @@ The project shown here is a feasibility study on how to send such baseband or RF
 
 Although Espressif's new microcontrollers (S31 ...) are Gigabit-capable and can therefore be a good alternative to the smisdr (Raspberry 4 / https://github.com/radiolab81/smisdr), the existing P4 dev-boards are not making use of this yet, so the bandwidth is still somewhat limited, but it is sufficient for projects such as AMWaveSynth (https://github.com/radiolab81/AMWaveSynth) or Cohiradia (https://github.com/radiolab81/COHIRADIAStreamer). As an alternative to Ethernet, we are planning to evaluate the USB 2.0 interface, which should overcome this bandwidth limitation for many applications, please see https://github.com/radiolab81/parlioSDRUSB 
 
-The parlioSDR represents a very cost-effective approach/replacement to the obsolete FL2000 USB-VGA adapter (8-bit only) in some cases. Usable DACs range from simple 8-10 bit R2R-ladder-DACs to common 12-14 bit parallel-DACs (and ADCs) from manufacturers like Analog, Microchip, or TI. The ability to easily build your own HATs with the desired bit width provides access to all frequency ranges within signal bandwidth corresponding to the PARLIO-Interface.
+The parlioSDR represents a very cost-effective approach/replacement to the obsolete FL2000 USB-VGA adapter (8-bit only) up to the STEMlab (14-bit). Usable DACs range from simple 8-10 bit R2R-ladder-DACs to common 12-14 bit parallel-DACs (and ADCs) from manufacturers like Analog, Microchip, or TI. The ability to easily build your own HATs with the desired bit width provides access to all frequency ranges within signal bandwidth corresponding to the PARLIO-Interface.
 
 The project is build with actual ESP-IDF 6.1, so this few lines can do the job (provided that the correct chip revision and CPU clock frequency for your board are set in “menuconfig”; PSRAM is enabled; and the correct header file containing your board's pin assignment has been selected in main.c)
 
@@ -27,7 +30,9 @@ idf.py -p YOUR_PORT flash
 
 idf.py -p YOUR_PORT monitor
 ```
-Immediately after starting, parlioSDR waits for an IP address, which should preferably be provided via DHCP.
+Immediately after starting, parlioSDR waits for an IP address. It takes one from a DHCP server and, without a DHCP server,
+a link-local address 169.254.x.x after approx. 9 s; it announces itself via mDNS and can also be connected via USB
+instead of Ethernet (see "Network: LAN, link-local, mDNS and USB" below).
 
 ```
 I (2157) esp_eth.netif.netif_glue: ethernet attached to netif
@@ -61,7 +66,248 @@ Apps like COHIRADIAStreamer (https://github.com/radiolab81/COHIRADIAStreamer) wi
 
 The pin assignment of the header to the DAC (or ADC) is shown in esp32_p4_***.h files.
 
-## Using with GNU Radio
+## Two modes: pass-through or software DUC
 
-parlioSDR shares its DNA with our sister-project smiSDR (for the Raspberry Pi), so see https://github.com/radiolab81/smisdr#using-with-gnu-radio
+parlioSDR streams samples from Ethernet to a parallel DAC through the ESP32-P4 PARLIO peripheral.
+Since v2.0 it can run in two modes, switchable at runtime on the control port:
+
+| | `raw` (default) | `duc` |
+|---|---|---|
+| Input on port 1234 | finished RF samples, or I/Q for an FPGA | I/Q stream of the COHIRADIAStreamer *I/Q engine* |
+| Up-conversion | on the PC, or in the FPGA | on the ESP32 (half-band interpolation + LUT NCO) |
+| Extra hardware | none (or FPGA) | none |
+| Switch | `echo -n "mode raw" \| nc -w 1 <ip> 5000` | `echo -n "mode duc" \| nc -w 1 <ip> 5000` |
+
+`raw` behaves exactly as before. In `duc` mode the ESP32 replaces the FPGA: it decodes the in-band
+commands (`S` = shift, `R` = sample rate), interpolates, mixes up and drives the DAC itself.
+Tested with 8 to 14 bit DACs in both modes, at 250 kSps and 1.25 MSps input, and up to shortwave
+(for example a 6.09 MHz carrier at 10 MSPS using the first image, which needs a band-pass filter).
+See [Software DUC mode](#software-duc-mode-iq-in-mixed-rf-out---instead-of-an-fpga) for commands, limits and CPU load.
+
+## Software DUC mode (I/Q in, mixed RF out - instead of an FPGA)
+
+parlioSDR now has two operating modes for the data port (1234):
+
+| mode | what the ESP32 does | default |
+|---|---|---|
+| `raw` | unchanged behavior described above: the stream (finished RF samples, or I/Q for an FPGA) is passed 1:1 to the PARLIO DMA ring | yes |
+| `duc` | the ESP32 takes over the job of the FPGA: it expects the I/Q stream of the COHIRADIAStreamer *I/Q engine*, interpolates (half-band filters + ramp), mixes up with a LUT-NCO (`I·cos − Q·sin`) and drives PARLIO itself | no |
+
+The DSP core (`sdr_dsp.c`) and the rate planner (`sdr_plan.c`) are taken unchanged from the
+[COHI-Player-ESP32](https://github.com/radiolab81/COHI-Player-ESP32) (player from SD card), where they are proven on hardware.
+In `raw` mode none of the new code runs; the original code path is untouched.
+
+```
+echo -n "mode duc" | nc -w 1 192.168.1.71 5000      # switch to the software DUC
+echo -n "mode raw" | nc -w 1 192.168.1.71 5000      # back to pass-through (restores the last rate/width)
+echo -n "mode"     | nc -w 1 192.168.1.71 5000      # query
+```
+
+Select the **I/Q engine** in the streamer as you do for an FPGA. Nothing else changes on the PC side.
+The stream is the same as for the FPGA (16-bit little-endian words, tag in bit 15:14):
+
+| tag | meaning |
+|---|---|
+| `00` / `01` | I / Q sample, 14 bit two's complement (the DUC scales it back to 16 bit) |
+| `10` | command word: index 63 = start command (`'S'` shift, `'R'` input sample rate), index 0..3 = FTW bytes (LSB first) |
+| `11` | execute (`'E'`) |
+
+`S` and `R` carry an FTW relative to the 50 MHz FPGA clock (`DUC_FPGA_REF_HZ` in `duc_proto.h`, same as `calculate_ftw()` in the
+streamer). The DUC converts them back to Hz, so the **exact** input sample rate and shift come from the stream. A new `S` in
+the stream retunes without a gap (phase continuous); a new `R` re-plans the output clock (rest of the old signal is played out first).
+
+What the existing control commands mean in `duc` mode:
+
+* `rate x` (the streamer sends the bus rate = 2·fs, rounded to 0.1 MSPS) is only remembered as a fallback in case the stream contains no `R`.
+* `width x` (the streamer always sends 16 = bus width to the FPGA) is ignored. The resolution of the DAC is fixed at compile time (`PARLIOSDR_DAC_BITS`, see below).
+
+**DAC resolution is fixed at compile time.** The DAC is wired permanently to the ESP32, so its resolution is set in `main/main.c`:
+
+```c
+#define PARLIOSDR_DAC_BITS 14            // 8, 10, 12, 14 or 16
+#define PARLIOSDR_DAC_OFFSET_BINARY 1    // 1 = unsigned/offset-binary DAC (R2R ladder, AD9744), 0 = two's complement
+```
+
+The values above are the ones in this repository (14-bit AD9744, straight binary). Adjust them to your DAC.
+
+An n-bit DAC is wired **right-aligned** to `SD0 .. SD(n-1)` (a 10 bit DAC uses SD0..SD9, a 14 bit DAC SD0..SD13), the same way the
+COHIRADIAStreamer expects it in `raw` mode, so the same boards work in both modes. In `duc` mode only these n pins (and the clock pin) are
+driven; the pins above stay free. 8 bit uses an 8-bit bus. The I/Q input stream always carries 14-bit samples and `width 16`
+(that describes the FPGA bus, not the DAC), so the DAC resolution is not taken from the stream.
+`duc offset on|off` can still override the code format at runtime.
+
+Additional commands (every answer ends with a newline, so `nc` shows it):
+
+```
+duc status                 settings and, during a session, fs / shift / N / PARLIO clock / load of both cores /
+                           mixer share of core 1 / parser load / time the DSP waits for data / lead / underruns / gain
+duc offset on|off          offset binary (unsigned DACs / R2R ladders: on)
+duc gain auto|0.01..4.0    AGC (default, target 50 %, time constants 0.5 s peak / 2 s gain) or fixed gain - takes effect live
+duc cores auto|1|2         mixer on one or two cores (auto: second core if estimated load >= 50 %, `DUC_AUTO_2CORE_PCT`;
+                           with two cores the split is regulated per block so that both cores finish at the same time)
+duc maxrate <MHz>          highest allowed PARLIO clock (default 10 MHz)
+```
+Everything except `duc gain` takes effect with the next data connection. (`duc bits` / `duc width` only report the compile-time value.)
+
+Output rate: `Fs_out = N · fs`, N = 4, 8, 12, … the smallest N for which `Fs_out` divides 160 MHz exactly and the carrier plus
+sideband stay below Nyquist (see the COHI-Player-ESP32 README for the table, the load estimates and the alias case). A warning
+is logged when the signal can only be generated as an alias/image, or when the load is too high.
+Ring handling is the same as in the player: the write pointer is kept ~60..100 ms ahead of the DMA, underruns are counted
+(`duc status`) and never replay old data. If the client stays connected but stops sending, the DUC keeps writing silence
+ahead of the DMA; when the client disconnects, the rest is played out and then the whole ring is cleared.
+
+Building: nothing to configure; `main/CMakeLists.txt` compiles `sdr_dsp.c` with `-O3` (the project default is `-Os`).
+To boot straight into the DUC: `-DPARLIOSDR_DEFAULT_MODE=SDR_MODE_DUC`. Notes:
+
+* `sdkconfig` of this project is set up for the DUC (tested): ESP32-P4 rev >= 3.01 at 400 MHz, PSRAM enabled (200 MHz),
+  flash size 16 MB, no secondary console on USB-Serial-JTAG (UART0 only, flash via the USB-UART port),
+  `-O2` (`COMPILER_OPTIMIZATION_PERF`), `CONFIG_FREERTOS_HZ=1000`, `CONFIG_LWIP_TCP_WND_DEFAULT=16384` and
+  `CONFIG_LWIP_TCP_RECVMBOX_SIZE=16` (must cover window / MSS = 16384 / 1440 = 12 segments). `./check_settings.sh` lists them.
+  The larger TCP window is needed because the DUC applies back-pressure (the ring is only filled ~100 ms ahead); with 5760 bytes
+  a 1.25 MSps I/Q stream (5 MB/s) stutters, 250 kSps does not. Raw mode is unaffected by these values (tested).
+* Waveshare boards: GPIO39..GPIO48 are supplied by the internal LDO channel 4 (`ESP_LDO_VO4`, 1.8 V by default).
+  `app_main()` sets it to 3.3 V, otherwise these pins cannot drive a 3.3 V DAC. On the ESP32-P4-Module-DEV-KIT,
+  GPIO45 switches the SD card supply and GPIO54 resets the on-board ESP32-C6 - do not use them as data pins
+  (see "Changes December 2026").
+
+Host tests (no hardware): `test/host_duc.c` builds the stream exactly like `DspWorker::run_IQ_engine`, checks the parser with
+random chunking (1 byte … 1.5 kB), error cases, FTW conversion, and runs parser → planner → DSP; `test/analyze_duc.py` checks the spectrum.
+
+```
+gcc -O2 -I main -o test/host_duc test/host_duc.c main/duc_proto.c main/sdr_dsp.c main/sdr_plan.c -lm
+./test/host_duc /tmp/duc_out.bin && python3 test/analyze_duc.py /tmp/duc_out.bin
+```
+
+## DAC hardware design
+
+For many users it may be a challenge to design and manufacture an own HAT board carrying the DAC and other optional components. Luckily there are already ready-made breakout boards available for 
+* 8-bit R2R network
+* 14-bit parallel DAC board with AD9744 DAC, reconstruction filter and a two stage OPA965 amplifier
+
+By using one of those, the user needs only to take care for the right wire connection from one pinheader to another. Supplier can be found on the Internet. 
+ 
+
+## Changes December 2026 (ESP32-P4 rev 3.1, Waveshare ESP32-P4-Module-DEV-KIT, 14-bit AD9744)
+
+Tested with the COHI-Player at 1.25 MSps, medium wave (shift 1.125 MHz, N = 4, PARLIO 5 MHz).
+After these changes the DUC runs without underruns and the audio quality comes close to the STEMlab.
+
+**Hardware / pins**
+
+* `main.c`: LDO channel 4 is set to 3.3 V at the start of `app_main()` (I/O voltage of GPIO39..48).
+  Before, GPIO45/46/47 only delivered 1.8 V levels.
+* `main/esp32_p4_module_dev_kit.h`: `SD8` moved from GPIO45 to **GPIO48** (GPIO45 drives the gate of the SD-card power
+  MOSFET, 10 kΩ to GND), `SD11` moved from GPIO54 to **GPIO26** (GPIO54 is the reset line of the ESP32-C6).
+* PARLIO `sample_edge = PARLIO_SAMPLE_EDGE_POS` (raw and DUC mode): the data now change on the **falling** clock edge.
+  With the default (`NEG`) the data changed exactly at the rising edge on which the AD9744 latches - setup/hold
+  violations caused random bit errors that were heard as strong noise. If an inverting driver sits between ESP32 and
+  DAC, use `PARLIO_SAMPLE_EDGE_NEG` instead.
+
+**Configuration**
+
+* `main.c`: `PARLIOSDR_DAC_BITS 14` (was 8 - in DUC mode only SD0..SD7 were driven).
+* `sdkconfig`: PSRAM 200 MHz, flash size 16 MB, secondary console on USB-Serial-JTAG and the USB-Serial-JTAG
+  module disabled (its pads share GPIO24/25; GPIO25 is `SD12`).
+* `main.c`: the network task (`net`) runs on **core 0** (was core 1). On core 1 it only ran in the pauses of the DSP task
+  (priority 10), the data arrived too late and caused underruns.
+* `main.c`: reply buffer of the control port enlarged to 768 bytes (longer `duc status`).
+
+**DSP (`sdr_dsp.c`, `sdr_dsp.h`)**
+
+* AGC time constants are now given in seconds (`SDR_AGC_TAU_PEAK_S` 0.5 s, `SDR_AGC_TAU_GAIN_S` 2 s). Before they were
+  defined per 1024 samples, so at 1.25 MSps the gain followed the AM modulation within ~40 ms (pumping).
+  New field `fs` in `sdr_dsp_cfg_t`; `fs = 0` keeps the old behavior.
+* FAST mode (fs >= 600 kSps): the linear ramp x(N/2) is replaced by a second half-band filter 2fs -> 4fs
+  (`SDR_HB2F_K` 5 = 10 taps, Kaiser beta 6). In-band images now stay about 70 dB below the signal (before: 16..36 dB,
+  stations above ~1.25 MHz were mirrored into 0.75..1.25 MHz). This filter is computed in the mixing step for each part,
+  so it is split across both cores. Single-core and two-core output are bit-identical.
+
+**DUC task (`duc.c`)**
+
+* Two cores: each core copies its own part of a block into the PSRAM ring (split point aligned to a 64-byte cache line);
+  the split is regulated per block so that both cores finish at the same time.
+* `duc status` shows the load of both cores, the mixer share of core 1, the parser load and the time the DSP waits for data.
+* Silence during data pauses (client connected, no data) and after the end of a stream. Before, the DMA kept replaying
+  the last ring revolution (~0.5 s), which was heard as a pulsing noise.
+
+**Protocol parser (`duc_proto.c`)**
+
+* Fast path: aligned I/Q pairs are taken in 4-byte steps instead of byte by byte (~2.6x faster on the PC).
+  Checked against the previous parser with 300 random streams (same samples, commands and counters).
+
+## Network: LAN, link-local, mDNS and USB (December 2026)
+
+parlioSDR can be operated like the STEMlab without any network configuration: with a router, directly at a PC or
+Raspberry Pi with a LAN cable, or without a LAN cable via USB. Tested with the COHI-Player (v1.2.11) at 1.25 MSps in
+DUC mode via LAN and via USB (Raspberry Pi 4), without underruns.
+
+**LAN: DHCP and link-local address**
+
+* lwIP AutoIP cooperates with DHCP (`CONFIG_LWIP_AUTOIP=y`, `CONFIG_LWIP_AUTOIP_TRIES=2`): if no DHCP server answers,
+  parlioSDR takes a link-local address `169.254.x.x` after approx. 9 s. It is derived from the MAC address and therefore
+  stays the same after a reboot. If a DHCP server appears later, its address is used.
+* A task on core 0 (`ipmon`) logs every change of the address (`IPv4-Adresse: ... (DHCP)` / `(Link-Local)`).
+
+**mDNS**
+
+* Host name `parliosdr-XXXXXX.local` (last six hex digits of the Ethernet MAC), service `_parliosdr._tcp`, port 5000,
+  TXT records `data=1234`, `ctrl=5000`, `mode=duc|raw`, `bits=14`. `mode` is updated on every mode switch.
+* Component `espressif/mdns` (`main/idf_component.yml`). In `sdkconfig` the predefined mDNS interfaces for WiFi STA and
+  AP are switched off (`CONFIG_MDNS_PREDEF_NETIF_STA` / `_AP` not set, `CONFIG_MDNS_MAX_INTERFACES=3`); otherwise all
+  slots are taken and the USB interface cannot be added.
+* Search on a PC: `avahi-browse -rt _parliosdr._tcp`. The COHI-Player finds the board with `smisdr_address: auto`.
+
+**USB (USB-NCM, alternative to Ethernet)**
+
+* New files `main/usb_net.c` / `main/usb_net.h`, component `espressif/esp_tinyusb` 3.0.1, high-speed USB port
+  (480 Mbit/s). The ESP32 appears as a USB network adapter (CDC-NCM, driver `cdc_ncm`, built into Linux and the
+  Raspberry Pi OS; Windows 11 and macOS have NCM drivers as well, not tested).
+* Fixed addresses: the ESP32 has **192.168.7.1/24** and gives the host **192.168.7.2** via DHCP. No router and no DNS
+  server are offered, so the default route of the host stays on its LAN. Ethernet and USB can be used at the same time.
+* mDNS also answers on USB, as soon as a host has enumerated the device.
+* Control command `ip`: `ip 192.168.1.71 (DHCP), usb 192.168.7.1 (aktiv), name parliosdr-a1b2c3.local`
+  (`aktiv` = host connected, `kein Host` = no host).
+* TinyUSB task on core 0. Buffers in `sdkconfig`: NCM OUT 6 x 8192, IN 3 x 3200 bytes. `esp_tinyusb` limits the
+  NTB size to 10240 bytes (a larger value is silently reset to 3200 by the build); the NTB size has little influence
+  on the throughput (3200: 15.8 MiB/s, 8192: 16.7 MiB/s).
+* TCP receive settings in `sdkconfig` (for LAN and USB): `CONFIG_LWIP_TCP_WND_DEFAULT=65535` (was 16384),
+  `CONFIG_LWIP_TCP_RECVMBOX_SIZE=64` (was 16), `CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64` (was 32),
+  `CONFIG_LWIP_IRAM_OPTIMIZATION=y`. This raised the USB throughput from 12.4 to 16.7 MiB/s.
+
+Hardware (Waveshare ESP32-P4-Module-DEV-KIT):
+
+* **Remove jumper H3.** With H3 closed, the high-speed port goes to the USB hub (CH334F); with H3 open, R37 pulls
+  USB_SEL high and the high-speed port goes directly to the USB-A socket **J8 (DATA2)**.
+* Cable USB-A to USB-A from J8 to the host, wired 1:1 (D+ to D+, D- to D-, GND to GND), **without the 5 V wire (VBUS)**
+  - both sides would otherwise feed 5 V into each other. The board keeps its own power supply.
+* Works with Raspberry Pi 4 and 5 and with a PC.
+
+Host (Raspberry Pi OS with NetworkManager): an existing link-local profile can take over the new interface `usb0`, which
+then gets `169.254.x.x` instead of `192.168.7.2`. Once, add a DHCP profile for `usb0` with a higher priority:
+
+```console
+sudo nmcli connection add type ethernet ifname usb0 con-name parlioSDR-USB \
+     ipv4.method auto ipv4.never-default yes ipv6.method link-local \
+     connection.autoconnect-priority 50
+sudo nmcli connection up parlioSDR-USB
+ping -c 3 192.168.7.1
+echo -n "ip" | nc -w 1 192.168.7.1 5000
+```
+
+Throughput: measured approx. 16.7 MiB/s (approx. 140 Mbit/s) via USB with the Raspberry Pi 5 - more than Ethernet
+(IP101, 100 Mbit/s, approx. 11 MiB/s), far below the 480 Mbit/s of the bus. The limit is the processing per network
+packet in the ESP32 (approx. 12,000 packets/s), not the USB transfers. Raw mode with 16-bit words therefore works up
+to **5 MSps** (9.5 MiB/s, tested with the COHI-Player, `smisdr_format: 14`, `smisdr_offset: true`); at 10 MSps
+(19 MiB/s) the playback stutters - use `smisdr_format: 8` there (9.5 MiB/s). DUC mode needs 4 bytes per I/Q pair
+(1.25 MSps = 4.8 MiB/s). 2.5 MSps in DUC mode did not work properly
+(like with the STEMlab; most likely the live upconverter on the Raspberry Pi).
+
+Measure the throughput (the ESP32 accepts at most its output rate, 12.5 MSps x 2 bytes = 25 MByte/s):
+
+```console
+echo -n "mode raw"  | nc -w 4 192.168.7.1 5000
+echo -n "width 16"  | nc -w 1 192.168.7.1 5000
+echo -n "rate 12.5" | nc -w 1 192.168.7.1 5000
+timeout 20 pv -a /dev/zero | nc 192.168.7.1 1234
+```
 

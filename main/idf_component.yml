@@ -15,3 +15,7 @@ dependencies:
   #   # All dependencies of `main` are public by default.
   #   public: true
   espressif/ip101: '*'
+  # mDNS/Zeroconf: Anmeldung als parliosdr-XXXXXX.local mit Dienst _parliosdr._tcp
+  espressif/mdns: '>=1.4.0'
+  # USB-NCM (USB-Netzwerkadapter am High-Speed-Port), siehe usb_net.c
+  espressif/esp_tinyusb: '~3.0.1'

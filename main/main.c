@@ -5,6 +5,27 @@
 // #include "esp32_p4_wifi6_dev_kit.h"
 // #include "esp32_p4_eth.h"
 
+// --- Software-DUC: fest verbauter DAC (Kompilierzeit) ------------------------------------------
+// Aufloesung des am ESP32 angeschlossenen DAC: 8, 10, 12, 14 oder 16 Bit. Der DAC haengt rechtsbuendig
+// an SD0..SD(n-1), z.B. ein 10-Bit-DAC an SD0..SD9, ein 14-Bit-DAC an SD0..SD13 (wie der COHIRADIAStreamer
+// es im "raw"-Betrieb erwartet). Nur der Software-DUC wertet das aus; der Modus "raw" ist davon unabhaengig.
+#define PARLIOSDR_DAC_BITS 14            // AD9744: 14 Bit an SD0..SD13
+
+#ifndef PARLIOSDR_DAC_BITS
+#define PARLIOSDR_DAC_BITS 16
+#endif
+
+// 1 = DAC erwartet Offset-Binary (R2R-Leiter, unsigned), 0 = Zweierkomplement (Startwert, per "duc offset" aenderbar)
+#define PARLIOSDR_DAC_OFFSET_BINARY 1
+
+#ifndef PARLIOSDR_DAC_OFFSET_BINARY
+#define PARLIOSDR_DAC_OFFSET_BINARY 0
+#endif
+_Static_assert(PARLIOSDR_DAC_BITS == 8 || PARLIOSDR_DAC_BITS == 10 || PARLIOSDR_DAC_BITS == 12 ||
+               PARLIOSDR_DAC_BITS == 14 || PARLIOSDR_DAC_BITS == 16, "PARLIOSDR_DAC_BITS muss 8, 10, 12, 14 oder 16 sein");
+
+
+
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -13,7 +34,12 @@
 #include "esp_log.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"   // esp_netif_get_netif_impl(): Zugriff auf die lwIP-Schnittstelle
+#include "lwip/netif.h"            // aktuelle IPv4-Adresse direkt aus lwIP (auch bei AutoIP/Link-Local)
 #include "esp_system.h"
+#include "esp_mac.h"
+#include "mdns.h"
+#include "usb_net.h"             // USB-NCM am High-Speed-USB-Port                  // Komponente espressif/mdns (main/idf_component.yml)
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
 #include "nvs_flash.h"
@@ -31,15 +57,17 @@
 // Hardware Treiber
 #include "driver/parlio_tx.h"
 #include "driver/gpio.h"
+#include "esp_ldo_regulator.h"   // LDO-Kanal 4 = I/O-Spannung fuer GPIO39..GPIO48
 #include "lwip/sockets.h"
+
+// Software-DUC (Erweiterung, siehe duc.h): Ersatz des FPGA im I/Q-Betrieb
+#include "duc.h"
 
 #define DATA_PORT 1234
 #define CTRL_PORT 5000
 #define BUFFER_SIZE (8 * 1024 * 1024) // 8 MB Ringbuffer für HF-Stream
 
 #define TAG "PARLIOSDR"
-
-//#define DAC_16BIT_MODE
 
 #define CACHE_ALIGN 64
 #define ALIGN_UP(size, align) (((size) + (align) - 1) & ~((align) - 1))
@@ -56,6 +84,59 @@ int current_width = 8;
 
 // --- ETHERNET ---
 
+static esp_netif_t *s_eth_netif = NULL;
+static char s_hostname[24] = "parliosdr";   // "parliosdr-XXXXXX" (letzte 6 Hex-Stellen der Ethernet-MAC)
+static volatile bool s_mdns_ok = false;
+
+// Aktuelle IPv4-Adresse der Ethernet-Schnittstelle und ihre Herkunft.
+// Direkt aus lwIP gelesen: eine per AutoIP (RFC 3927) gewaehlte Link-Local-Adresse meldet esp_netif
+// nicht zuverlaessig als IP_EVENT_ETH_GOT_IP.
+static uint32_t eth_ipv4(const char **src) {
+    struct netif *n = s_eth_netif ? (struct netif *)esp_netif_get_netif_impl(s_eth_netif) : NULL;
+    uint32_t ip = (n && netif_is_up(n)) ? ip4_addr_get_u32(netif_ip4_addr(n)) : 0;
+    if (src) {
+        if (ip == 0)                                      *src = "keine";
+        else if ((ntohl(ip) & 0xFFFF0000u) == 0xA9FE0000u) *src = "Link-Local";   // 169.254.0.0/16
+        else                                              *src = "DHCP";
+    }
+    return ip;
+}
+
+// Meldet jeden Wechsel der Adresse im Log (DHCP <-> Link-Local) und gibt ihn an mDNS weiter.
+// mDNS reagiert von sich aus nur auf IP_EVENT_ETH_GOT_IP, das bei einer AutoIP-Adresse ausbleiben kann.
+static void ipmon_task(void *pv) {
+    uint32_t last = 0xFFFFFFFFu, announced = 0;
+    for (;;) {
+        const char *src;
+        uint32_t ip = eth_ipv4(&src);
+        if (ip != last) {
+            esp_ip4_addr_t a = { .addr = ip };
+            ESP_LOGI(TAG, "IPv4-Adresse: " IPSTR " (%s)", IP2STR(&a), src);
+            last = ip;
+        }
+        if (s_mdns_ok && ip != 0 && ip != announced) {
+            mdns_netif_action(s_eth_netif, MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ANNOUNCE_IP4);
+            announced = ip;
+        }
+        // USB-NCM: mDNS auf der USB-Schnittstelle einschalten, sobald der Host sie aktiviert hat
+        static bool usb_announced = false;
+        if (s_mdns_ok && !usb_announced && usb_net_netif() && usb_net_host_up()) {
+            usb_announced = true;
+            // Freier mDNS-Platz noetig: CONFIG_MDNS_MAX_INTERFACES minus vordefinierte Schnittstellen
+            // (sdkconfig: WLAN-STA/AP-Vorgaben aus, es gibt kein WLAN). Sonst ESP_ERR_NO_MEM.
+            esp_err_t me = mdns_register_netif(usb_net_netif());
+            if (me != ESP_OK && me != ESP_ERR_INVALID_STATE) {
+                ESP_LOGE(TAG, "mDNS ueber USB nicht moeglich: mdns_register_netif %s "
+                              "(CONFIG_MDNS_MAX_INTERFACES / MDNS_PREDEF_NETIF_* pruefen)", esp_err_to_name(me));
+            } else {
+                mdns_netif_action(usb_net_netif(), MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ANNOUNCE_IP4);
+                ESP_LOGI(TAG, "USB-Verbindung aktiv (ESP " USB_NET_IP "), mDNS auch ueber USB");
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
 static void got_ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Ethernet OK! IP: " IPSTR, IP2STR(&event->ip_info.ip));
@@ -67,6 +148,16 @@ void init_ethernet(void) {
     
     esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
     esp_netif_t *eth_netif = esp_netif_new(&netif_cfg);
+    s_eth_netif = eth_netif;
+    // Geraetename wie beim STEMlab ("rp-XXXXXX"): parliosdr-XXXXXX aus den letzten 3 Bytes der Ethernet-MAC.
+    // Er dient als mDNS-Name (parliosdr-XXXXXX.local) und wird dem DHCP-Server als Hostname gemeldet.
+    uint8_t eth_mac[6] = {0};
+    if (esp_read_mac(eth_mac, ESP_MAC_ETH) == ESP_OK)
+        snprintf(s_hostname, sizeof(s_hostname), "parliosdr-%02x%02x%02x", eth_mac[3], eth_mac[4], eth_mac[5]);
+    esp_netif_set_hostname(eth_netif, s_hostname);
+    // AutoIP (CONFIG_LWIP_AUTOIP): Antwortet kein DHCP-Server, waehlt lwIP selbst eine Adresse aus
+    // 169.254.0.0/16 (aus der MAC abgeleitet, also bei jedem Start dieselbe). Der DHCP-Client laeuft weiter;
+    // meldet sich spaeter ein DHCP-Server, wechselt die Schnittstelle auf dessen Adresse.
 
     eth_esp32_emac_config_t esp32_emac_config = ETH_ESP32_EMAC_DEFAULT_CONFIG();
     esp32_emac_config.interface = EMAC_DATA_INTERFACE_RMII;
@@ -103,6 +194,7 @@ void init_ethernet(void) {
     ESP_ERROR_CHECK(esp_netif_attach(eth_netif, esp_eth_new_netif_glue(eth_handle)));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_event_handler, NULL));
     ESP_ERROR_CHECK(esp_eth_start(eth_handle));
+    xTaskCreatePinnedToCore(ipmon_task, "ipmon", 3072, NULL, 1, NULL, 0);
 }
 
 // --- PARLIO ---
@@ -191,6 +283,11 @@ static esp_err_t parlio_apply(float msps, int width) {
         .clk_in_gpio_num = ADC_CLK_PIN,
         .valid_gpio_num = -1,
         .output_clk_freq_hz = freq_hz,
+        /* AD9744 uebernimmt die Daten mit der STEIGENDEN Taktflanke. Standard (0) waere PARLIO_SAMPLE_EDGE_NEG:
+         * die Daten wechseln dann genau an der steigenden Flanke -> Setup/Hold verletzt, Bitfehler = Rauschen.
+         * Mit POS wechseln die Daten an der fallenden Flanke (halbe Taktperiode Reserve). Liegt ein
+         * invertierender Treiber zwischen ESP und DAC, hier PARLIO_SAMPLE_EDGE_NEG eintragen. */
+        .sample_edge = PARLIO_SAMPLE_EDGE_POS,
         .trans_queue_depth = 2,
         .max_transfer_size = BUFFER_SIZE,
     };
@@ -258,6 +355,170 @@ void update_parlio_settings(float msps, int width) {
 /* END PARLIO-BLOCK */
 
 
+/* BEGIN SOFTWARE-DUC-BLOCK ----------------------------------------------------------
+ * Erweiterung: zwei Betriebsarten fuer den Datenport 1234.
+ *
+ *   SDR_MODE_RAW  (Standard) : unveraendertes bisheriges Verhalten. Der TCP-Strom (fertige
+ *                              HF-Samples oder I/Q fuer einen FPGA) geht 1:1 in buffer_a, der
+ *                              Hardware-Loop laeuft wie gehabt. Kein Zeichen davon wurde geaendert.
+ *   SDR_MODE_DUC             : der ESP32 uebernimmt die Rolle des FPGA. Er erwartet den I/Q-Strom
+ *                              der I/Q-Engine des COHIRADIAStreamer (In-Band-Befehle 'S'/'R'),
+ *                              mischt per Software hoch (duc.c) und treibt PARLIO selbst.
+ *
+ * Umschalten zur Laufzeit ueber den Steuerport 5000 ("mode duc" / "mode raw"), alle anderen
+ * Befehle ("rate", "width") verhalten sich im Modus raw exakt wie vorher.
+ * Beide Betriebsarten nutzen dieselbe PARLIO-Einheit (der P4 hat nur eine TX-Einheit) und
+ * denselben PSRAM-Puffer; beim Umschalten wird die jeweils andere Seite sauber abgebaut.
+ * Standardmodus beim Booten per Build-Flag aenderbar: -DPARLIOSDR_DEFAULT_MODE=SDR_MODE_DUC
+ */
+typedef enum { SDR_MODE_RAW = 0, SDR_MODE_DUC = 1 } sdr_mode_t;
+
+#ifndef PARLIOSDR_DEFAULT_MODE
+#define PARLIOSDR_DEFAULT_MODE SDR_MODE_RAW
+#endif
+
+// Wird nur vom Control-Task (und einmalig in app_main) geschrieben, vom Network-Task gelesen.
+static volatile sdr_mode_t g_mode = PARLIOSDR_DEFAULT_MODE;
+
+// --- mDNS / Zeroconf -------------------------------------------------------------
+// Anmeldung analog zum STEMlab, aber mit eigenem Diensttyp, damit die STEMlab-Suche des COHI-Players
+// (Dienst _http._tcp, Name rp-...) das Board nicht als STEMlab behandelt:
+//   Hostname  parliosdr-XXXXXX.local
+//   Dienst    parliosdr-XXXXXX._parliosdr._tcp.local, Port 5000 (Steuerport)
+//   TXT       data=1234 ctrl=5000 mode=duc|raw bits=<DAC-Bits>
+#define MDNS_SERVICE "_parliosdr"
+#define MDNS_PROTO   "_tcp"
+
+static void mdns_start(void) {
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) { ESP_LOGE(TAG, "mdns_init: %s", esp_err_to_name(err)); return; }
+    mdns_hostname_set(s_hostname);
+    mdns_instance_name_set(s_hostname);
+    char bits[4];
+    snprintf(bits, sizeof(bits), "%d", PARLIOSDR_DAC_BITS);
+    char data[8], ctrl[8];
+    snprintf(data, sizeof(data), "%d", DATA_PORT);
+    snprintf(ctrl, sizeof(ctrl), "%d", CTRL_PORT);
+    mdns_txt_item_t txt[] = {
+        { "data", data },
+        { "ctrl", ctrl },
+        { "mode", g_mode == SDR_MODE_DUC ? "duc" : "raw" },
+        { "bits", bits },
+    };
+    err = mdns_service_add(s_hostname, MDNS_SERVICE, MDNS_PROTO, CTRL_PORT, txt, sizeof(txt) / sizeof(txt[0]));
+    if (err != ESP_OK) { ESP_LOGE(TAG, "mdns_service_add: %s", esp_err_to_name(err)); return; }
+    // Ethernet-Schnittstelle bei mDNS anmelden (ist sie schon als Standard-Schnittstelle bekannt, meldet
+    // die Funktion nur "bereits vorhanden"). ipmon_task loest die Bekanntgabe der Adresse aus.
+    mdns_register_netif(s_eth_netif);
+    s_mdns_ok = true;
+    ESP_LOGI(TAG, "mDNS: %s.local, Dienst %s.%s Port %d", s_hostname, MDNS_SERVICE, MDNS_PROTO, CTRL_PORT);
+}
+
+static void mdns_update_mode(void) {
+    if (s_mdns_ok)
+        mdns_service_txt_item_set(MDNS_SERVICE, MDNS_PROTO, "mode", g_mode == SDR_MODE_DUC ? "duc" : "raw");
+}
+
+// Aktuelle Daten-Verbindung, damit der Control-Task sie bei einem Moduswechsel per shutdown()
+// beenden kann (recv() im Network-Task kehrt dann mit 0 zurueck). Der Mutex verhindert, dass
+// ein bereits geschlossener (und evtl. wiederverwendeter) Deskriptor angefasst wird.
+static int g_data_client = -1;
+static SemaphoreHandle_t g_client_mutex = NULL;
+
+static void publish_data_client(int fd) {
+    xSemaphoreTake(g_client_mutex, portMAX_DELAY);
+    g_data_client = fd;
+    xSemaphoreGive(g_client_mutex);
+}
+
+// Deskriptor zurueckziehen und schliessen (ersetzt das direkte close(client) des Network-Tasks)
+static void unpublish_and_close_data_client(int fd) {
+    xSemaphoreTake(g_client_mutex, portMAX_DELAY);
+    g_data_client = -1;
+    close(fd);
+    xSemaphoreGive(g_client_mutex);
+}
+
+static void kick_data_client(void) {
+    xSemaphoreTake(g_client_mutex, portMAX_DELAY);
+    if (g_data_client >= 0) shutdown(g_data_client, SHUT_RDWR);
+    xSemaphoreGive(g_client_mutex);
+}
+
+// Raw-Ausgang abbauen (PARLIO-Einheit freigeben), z.B. beim Wechsel nach DUC.
+// Der Zustand (current_rate/current_width, last_good_*) bleibt erhalten, damit der Rueckwechsel
+// mit update_parlio_settings() exakt die vorherige Einstellung wiederherstellt.
+static void raw_output_stop(void) {
+    xSemaphoreTake(config_mutex, portMAX_DELAY);
+    if (tx_unit != NULL) {
+        parlio_tx_unit_disable(tx_unit);
+        parlio_del_tx_unit(tx_unit);
+        tx_unit = NULL;
+    }
+    xSemaphoreGive(config_mutex);
+}
+
+// Nur vom Control-Task aufrufen.
+static void sdr_set_mode(sdr_mode_t m) {
+    if (m == g_mode) return;
+
+    if (m == SDR_MODE_DUC) {
+        ESP_LOGI(TAG, "Modus -> DUC (Software-Hochmischer)");
+        g_mode = SDR_MODE_DUC;
+        duc_set_enabled(true);
+        kick_data_client();            // laufende Raw-Verbindung beenden (Network-Task raeumt auf)
+        raw_output_stop();             // PARLIO-Einheit fuer den DUC freigeben
+        mdns_update_mode();
+    } else {
+        ESP_LOGI(TAG, "Modus -> RAW (Durchreichen)");
+        g_mode = SDR_MODE_RAW;
+        duc_set_enabled(false);        // DUC-Sitzung bricht ab
+        kick_data_client();
+        if (!duc_wait_idle(3000)) ESP_LOGW(TAG, "DUC-Sitzung beendet sich nicht - fahre trotzdem fort");
+        duc_release_output();
+        update_parlio_settings(current_rate, current_width);   // bisheriges Verhalten wiederherstellen
+        mdns_update_mode();
+    }
+}
+
+// Erweiterte Steuerbefehle. Rueckgabe true = Befehl wurde hier vollstaendig behandelt.
+// Im Modus raw wird fuer "rate"/"width" bewusst false geliefert -> der unveraenderte Altcode laeuft.
+static bool ext_command(int client, const char *cmd) {
+    char reply[768] = "";   // duc status braucht ca. 500 Zeichen
+    bool handled = false;
+
+    if (strncmp(cmd, "mode", 4) == 0) {
+        handled = true;
+        const char *arg = cmd + 4;
+        while (*arg == ' ' || *arg == '\t') arg++;
+        if (strncmp(arg, "duc", 3) == 0)      { sdr_set_mode(SDR_MODE_DUC); }
+        else if (strncmp(arg, "raw", 3) == 0) { sdr_set_mode(SDR_MODE_RAW); }
+        snprintf(reply, sizeof(reply), "mode %s\n", g_mode == SDR_MODE_DUC ? "duc" : "raw");
+    } else if (strncmp(cmd, "duc", 3) == 0) {
+        handled = true;
+        duc_command(cmd, reply, sizeof(reply));
+    } else if (g_mode == SDR_MODE_DUC) {
+        // Klassische Befehle im DUC-Modus: der DUC bestimmt PARLIO-Takt und Breite selbst.
+        if (strncmp(cmd, "rate ", 5) == 0) {
+            handled = true;
+            float val = atof(cmd + 5);
+            duc_set_bus_rate_hint(val);   // = 2*fs; nur Rueckfall, falls kein 'R' im Strom kommt
+            ESP_LOGI(TAG, "DUC-Modus: rate %.3f MSPS (Busrate) als Hinweis gemerkt - PARLIO-Takt folgt aus der Samplerate", val);
+            snprintf(reply, sizeof(reply), "ok (duc: Hinweis, Takt wird aus fs abgeleitet)\n");
+        } else if (strncmp(cmd, "width ", 6) == 0) {
+            handled = true;
+            ESP_LOGI(TAG, "DUC-Modus: 'width' des Streamers (Busbreite) ignoriert - DAC-Breite ist fest (PARLIOSDR_DAC_BITS)");
+            snprintf(reply, sizeof(reply), "ok (duc: ignoriert, DAC-Breite fest per PARLIOSDR_DAC_BITS)\n");
+        }
+    }
+
+    if (handled && reply[0]) send(client, reply, strlen(reply), 0);
+    return handled;
+}
+
+/* END SOFTWARE-DUC-BLOCK */
+
+
 // --- TASKS ---
 
 // Control Task für Plaintext-Befehle via Port 5000
@@ -282,6 +543,26 @@ void control_task(void *pv) {
         if (len > 0) {
             cmd[len] = '\0'; // String terminieren
             bool changed = false;
+
+            // "ip": aktuelle IPv4-Adresse und Herkunft (DHCP / Link-Local)
+            if (strncmp(cmd, "ip", 2) == 0 && (cmd[2] == '\0' || cmd[2] == '\n' || cmd[2] == '\r' || cmd[2] == ' ')) {
+                const char *src;
+                esp_ip4_addr_t a = { .addr = eth_ipv4(&src) };
+                char r[160];
+                int rn = snprintf(r, sizeof(r), "ip " IPSTR " (%s), usb %s (%s), name %s.local\n",
+                                  IP2STR(&a), src, USB_NET_IP,
+                                  usb_net_host_up() ? "aktiv" : "kein Host", s_hostname);
+                send(client, r, rn, 0);
+                close(client);
+                continue;
+            }
+
+            // Erweiterung: "mode ...", "duc ..." sowie "rate"/"width" im DUC-Modus.
+            // Im Modus raw liefert ext_command() false -> der Code unten laeuft unveraendert.
+            if (ext_command(client, cmd)) {
+                close(client);
+                continue;
+            }
 
             if (strncmp(cmd, "rate ", 5) == 0) {
                 float val = atof(cmd + 5);
@@ -330,6 +611,21 @@ void network_task(void *pv) {
         ESP_LOGI(TAG, "Warte auf TCP Daten-Verbindung (Port %d)...", DATA_PORT);
         int client = accept(s, NULL, NULL);
         if (client < 0) continue;
+
+        // --- Erweiterung: Software-DUC statt Durchreichen ---------------------------
+        // Im Modus DUC wird die Verbindung vollstaendig von duc.c bedient (I/Q-Strom auswerten,
+        // hochmischen, PARLIO treiben). Der Raw-Code darunter wird dann nicht durchlaufen und
+        // beruehrt buffer_a nicht. Der Deskriptor wird veroeffentlicht, damit ein Moduswechsel
+        // die Verbindung per shutdown() beenden kann; nach dem Veroeffentlichen wird der Modus
+        // noch einmal geprueft (Wechsel zwischen accept() und publish).
+        publish_data_client(client);
+        if (g_mode == SDR_MODE_DUC) {
+            duc_serve_client(client);
+            unpublish_and_close_data_client(client);
+            continue;
+        }
+        // ----------------------------------------------------------------------------
+
         ESP_LOGI(TAG, "Daten-Client verbunden. Stream beginnt...");
 
         while (1) {
@@ -343,6 +639,8 @@ void network_task(void *pv) {
     
             int n = recv(client, buffer_a + write_ptr, to_read, 0);
             if (n <= 0) break; // Client hat die Verbindung getrennt
+            // Erweiterung: wurde inzwischen auf DUC umgeschaltet, gehoert buffer_a dem DUC -> Daten nicht mehr schreiben
+            if (g_mode != SDR_MODE_RAW) break;
 
             // Cache-Sync für die neuen Daten
             uintptr_t sync_addr = ALIGN_DOWN((uintptr_t)(buffer_a + write_ptr), CACHE_ALIGN);
@@ -354,7 +652,7 @@ void network_task(void *pv) {
         }
 
         // --- DISCONNECT HANDLING: DEN CQ-PAPAGEI STUMMSCHALTEN ---
-        close(client);
+        unpublish_and_close_data_client(client);   // (frueher: close(client)); zusaetzlich Deskriptor zurueckziehen
         ESP_LOGW(TAG, "Client getrennt. Leere Ringbuffer...");
         // 1. Gesamten Puffer im RAM nullen
         memset(buffer_a, 0, BUFFER_SIZE);
@@ -369,6 +667,13 @@ void network_task(void *pv) {
 }
 
 void app_main(void) {
+    // I/O-Domaene GPIO39..GPIO48 (Waveshare: ESP_LDO_VO4) auf 3,3 V setzen. Standard sind 1,8 V,
+    // zu wenig fuer einen 3,3-V-DAC (AD9744). Muss vor der PARLIO-Initialisierung passieren.
+    // Der Handle bleibt bewusst bestehen, damit der LDO dauerhaft an bleibt.
+    static esp_ldo_channel_handle_t ldo_io4 = NULL;
+    esp_ldo_channel_config_t ldo_io4_cfg = { .chan_id = 4, .voltage_mv = 3300 };
+    ESP_ERROR_CHECK(esp_ldo_acquire_channel(&ldo_io4_cfg, &ldo_io4));
+
     ESP_ERROR_CHECK(nvs_flash_init());
 
     // 1. PSRAM Ringbuffer allokieren
@@ -377,13 +682,32 @@ void app_main(void) {
     esp_cache_msync(buffer_a, BUFFER_SIZE, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
 
     config_mutex = xSemaphoreCreateMutex();
+    g_client_mutex = xSemaphoreCreateMutex();   // Erweiterung (Moduswechsel, siehe SOFTWARE-DUC-BLOCK)
+
+    // Erweiterung: Software-DUC vorbereiten (reserviert keinen Speicher, nutzt buffer_a als Ring)
+    static const int duc_pins[16] = { SD0, SD1, SD2, SD3, SD4, SD5, SD6, SD7,
+                                      SD8, SD9, SD10, SD11, SD12, SD13, SD14, SD15 };
+    const duc_hw_t duc_hw = { .data_pins = duc_pins, .clk_pin = DAC_CLK_PIN,
+                              .dac_bits = PARLIOSDR_DAC_BITS, .dac_offset_binary = PARLIOSDR_DAC_OFFSET_BINARY,
+                              .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
+    ESP_ERROR_CHECK(duc_init(&duc_hw));
 
     // 2. Ethernet & Parlio initialisieren
     init_ethernet();
-    update_parlio_settings(current_rate, current_width);
+    mdns_start();
+    if (usb_net_start() != ESP_OK)
+        ESP_LOGW(TAG, "USB-NCM nicht verfuegbar - nur LAN");
+    if (g_mode == SDR_MODE_RAW) {
+        update_parlio_settings(current_rate, current_width);   // Standard: wie bisher
+    } else {
+        duc_set_enabled(true);                                  // Boot direkt im DUC-Modus (Build-Flag)
+    }
 
     // 3. Network Task (Schreibt von Port 1234 direkt in den laufenden DMA-Ring)
-    xTaskCreatePinnedToCore(network_task, "net", 8192, NULL, 5, NULL, 1);
+    // Core 0: Im DUC-Modus rechnet dsp_task (Prio 10) auf Core 1. Laege der Empfang ebenfalls dort,
+    // liefe er nur in den Rechenpausen des DSP und die Daten kaemen zu spaet (Underruns).
+    // Auf Core 0 laeuft er parallel; der Mischer-Worker (Prio 11) unterbricht ihn nur kurz.
+    xTaskCreatePinnedToCore(network_task, "net", 8192, NULL, 5, NULL, 0);
     
     // 4. Control Task (Lauscht auf Befehle via Port 5000)
     xTaskCreatePinnedToCore(control_task, "ctrl", 4096, NULL, 4, NULL, 0);
