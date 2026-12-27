@@ -33,9 +33,10 @@ extern "C" {
 typedef struct {
     const int *data_pins;      /* 16 Eintraege SD0..SD15 (aus dem Board-Header)   */
     int        dac_bits;       /* fest verbauter DAC: 8, 10, 12, 14 oder 16 Bit, rechtsbuendig an SD0..SD(n-1)
-                                * (Kompilierzeit, PARLIOSDR_DAC_BITS in main.c). Der Streamer sendet im I/Q-Modus
+                                * (Kompilierzeit, menuconfig "parlioSDR DAC"). Der Streamer sendet im I/Q-Modus
                                 * immer "width 16" und 14-Bit-Nutzdaten - das sagt nichts ueber diesen DAC.   */
     bool       dac_offset_binary; /* Startwert fuer "duc offset" (PARLIOSDR_DAC_OFFSET_BINARY)            */
+    bool       latch_rising;   /* true: DAC uebernimmt an der steigenden Taktflanke (menuconfig)      */
     int        clk_pin;        /* DAC_CLK_PIN                                      */
     uint8_t   *ring_mem;       /* DMA-faehiger PSRAM-Puffer (64-Byte ausgerichtet) */
     size_t     ring_mem_bytes;

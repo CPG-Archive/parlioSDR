@@ -27,5 +27,5 @@ esp_err_t usb_net_start(void);
 // lwIP-Schnittstelle der USB-Verbindung (NULL, wenn nicht gestartet) - z. B. fuer mDNS.
 esp_netif_t *usb_net_netif(void);
 
-// true, sobald der Host die NCM-Schnittstelle in Betrieb genommen hat.
+// true, solange der Host das Geraet konfiguriert hat und der Bus aktiv ist.
 bool usb_net_host_up(void);

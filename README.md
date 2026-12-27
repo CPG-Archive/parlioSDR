@@ -21,7 +21,7 @@ Although Espressif's new microcontrollers (S31 ...) are Gigabit-capable and can 
 
 The parlioSDR represents a very cost-effective approach/replacement to the obsolete FL2000 USB-VGA adapter (8-bit only) up to the STEMlab (14-bit). Usable DACs range from simple 8-10 bit R2R-ladder-DACs to common 12-14 bit parallel-DACs (and ADCs) from manufacturers like Analog, Microchip, or TI. The ability to easily build your own HATs with the desired bit width provides access to all frequency ranges within signal bandwidth corresponding to the PARLIO-Interface.
 
-The project is build with actual ESP-IDF 6.1, so this few lines can do the job (provided that the correct chip revision and CPU clock frequency for your board are set in “menuconfig”; PSRAM is enabled; and the correct header file containing your board's pin assignment has been selected in main.c)
+The project is build with actual ESP-IDF 6.1, so this few lines can do the job (chip revision, CPU clock and PSRAM come from `sdkconfig.defaults`; check that the correct header file containing your board's pin assignment has been selected in main.c)
 
 ```console
 idf.py build
@@ -78,7 +78,7 @@ Since v2.0 it can run in two modes, switchable at runtime on the control port:
 | Extra hardware | none (or FPGA) | none |
 | Switch | `echo -n "mode raw" \| nc -w 1 <ip> 5000` | `echo -n "mode duc" \| nc -w 1 <ip> 5000` |
 
-`raw` behaves exactly as before. In `duc` mode the ESP32 replaces the FPGA: it decodes the in-band
+`raw` passes the stream through as before; only the PARLIO clock edge is now configurable (default: data change on the falling edge). In `duc` mode the ESP32 replaces the FPGA: it decodes the in-band
 commands (`S` = shift, `R` = sample rate), interpolates, mixes up and drives the DAC itself.
 Tested with 8 to 14 bit DACs in both modes, at 250 kSps and 1.25 MSps input, and up to shortwave
 (for example a 6.09 MHz carrier at 10 MSPS using the first image, which needs a band-pass filter).
@@ -121,14 +121,16 @@ What the existing control commands mean in `duc` mode:
 * `rate x` (the streamer sends the bus rate = 2·fs, rounded to 0.1 MSPS) is only remembered as a fallback in case the stream contains no `R`.
 * `width x` (the streamer always sends 16 = bus width to the FPGA) is ignored. The resolution of the DAC is fixed at compile time (`PARLIOSDR_DAC_BITS`, see below).
 
-**DAC resolution is fixed at compile time.** The DAC is wired permanently to the ESP32, so its resolution is set in `main/main.c`:
+**DAC settings are fixed at compile time.** The DAC is wired permanently to the ESP32. Set it up with
+`idf.py menuconfig` -> "parlioSDR DAC" (no source edits needed):
 
-```c
-#define PARLIOSDR_DAC_BITS 14            // 8, 10, 12, 14 or 16
-#define PARLIOSDR_DAC_OFFSET_BINARY 1    // 1 = unsigned/offset-binary DAC (R2R ladder, AD9744), 0 = two's complement
-```
+| option | default | used in |
+|---|---|---|
+| DAC resolution 8, 10, 12, 14, 16 bit | 14 bit | DUC |
+| offset binary (R2R ladder, AD9744) or two's complement | offset binary | DUC |
+| DAC latches on the rising clock edge | yes | raw and DUC |
 
-The values above are the ones in this repository (14-bit AD9744, straight binary). Adjust them to your DAC.
+The defaults match the 14-bit AD9744. See [docs/DAC_HAL.md](docs/DAC_HAL.md) for a proposed DAC abstraction.
 
 An n-bit DAC is wired **right-aligned** to `SD0 .. SD(n-1)` (a 10 bit DAC uses SD0..SD9, a 14 bit DAC SD0..SD13), the same way the
 COHIRADIAStreamer expects it in `raw` mode, so the same boards work in both modes. In `duc` mode only these n pins (and the clock pin) are
@@ -159,12 +161,10 @@ ahead of the DMA; when the client disconnects, the rest is played out and then t
 Building: nothing to configure; `main/CMakeLists.txt` compiles `sdr_dsp.c` with `-O3` (the project default is `-Os`).
 To boot straight into the DUC: `-DPARLIOSDR_DEFAULT_MODE=SDR_MODE_DUC`. Notes:
 
-* `sdkconfig` of this project is set up for the DUC (tested): ESP32-P4 rev >= 3.01 at 400 MHz, PSRAM enabled (200 MHz),
-  flash size 16 MB, no secondary console on USB-Serial-JTAG (UART0 only, flash via the USB-UART port),
-  `-O2` (`COMPILER_OPTIMIZATION_PERF`), `CONFIG_FREERTOS_HZ=1000`, `CONFIG_LWIP_TCP_WND_DEFAULT=16384` and
-  `CONFIG_LWIP_TCP_RECVMBOX_SIZE=16` (must cover window / MSS = 16384 / 1440 = 12 segments). `./check_settings.sh` lists them.
-  The larger TCP window is needed because the DUC applies back-pressure (the ring is only filled ~100 ms ahead); with 5760 bytes
-  a 1.25 MSps I/Q stream (5 MB/s) stutters, 250 kSps does not. Raw mode is unaffected by these values (tested).
+* `sdkconfig.defaults` holds all settings that differ from the ESP-IDF defaults (ESP32-P4 rev >= 3.01 at 400 MHz,
+  PSRAM 200 MHz, flash size 16 MB, console on UART0 only, `-O2`, 1000 Hz tick, TCP window, AutoIP, USB-NCM, mDNS).
+  `sdkconfig` is generated from it and is not part of the repository; delete an old one after changing the defaults.
+  `./check_settings.sh` lists the relevant values.
 * Waveshare boards: GPIO39..GPIO48 are supplied by the internal LDO channel 4 (`ESP_LDO_VO4`, 1.8 V by default).
   `app_main()` sets it to 3.3 V, otherwise these pins cannot drive a 3.3 V DAC. On the ESP32-P4-Module-DEV-KIT,
   GPIO45 switches the SD card supply and GPIO54 resets the on-board ESP32-C6 - do not use them as data pins
@@ -205,7 +205,7 @@ After these changes the DUC runs without underruns and the audio quality comes c
 
 **Configuration**
 
-* `main.c`: `PARLIOSDR_DAC_BITS 14` (was 8 - in DUC mode only SD0..SD7 were driven).
+* DAC resolution 14 bit (was 8 - in DUC mode only SD0..SD7 were driven).
 * `sdkconfig`: PSRAM 200 MHz, flash size 16 MB, secondary console on USB-Serial-JTAG and the USB-Serial-JTAG
   module disabled (its pads share GPIO24/25; GPIO25 is `SD12`).
 * `main.c`: the network task (`net`) runs on **core 0** (was core 1). On core 1 it only ran in the pauses of the DSP task
@@ -266,7 +266,7 @@ DUC mode via LAN and via USB (Raspberry Pi 4), without underruns.
   server are offered, so the default route of the host stays on its LAN. Ethernet and USB can be used at the same time.
 * mDNS also answers on USB, as soon as a host has enumerated the device.
 * Control command `ip`: `ip 192.168.1.71 (DHCP), usb 192.168.7.1 (aktiv), name parliosdr-a1b2c3.local`
-  (`aktiv` = host connected, `kein Host` = no host).
+  (`aktiv` = host connected and bus active, `kein Host` = unplugged, suspended or no host).
 * TinyUSB task on core 0. Buffers in `sdkconfig`: NCM OUT 6 x 8192, IN 3 x 3200 bytes. `esp_tinyusb` limits the
   NTB size to 10240 bytes (a larger value is silently reset to 3200 by the build); the NTB size has little influence
   on the throughput (3200: 15.8 MiB/s, 8192: 16.7 MiB/s).

@@ -65,6 +65,35 @@ static size_t run(const uint8_t *in, size_t n, size_t chunk_max, unsigned seed, 
     return pairs;
 }
 
+/* FAST-Pfad: aufgeteilt == ein Core, und der Trennpunkt terminiert fuer jede Ringposition */
+static int test_fast_split(void)
+{
+    static sdr_dsp_t a, b;
+    static int16_t iq[2 * SDR_BLOCK_MAX];
+    static uint16_t x[4 * SDR_BLOCK_MAX * 8], y[4 * SDR_BLOCK_MAX * 8];
+    for (int hold = 1; hold <= 8; hold++) {
+        const sdr_dsp_cfg_t c = { .bits = 14, .offset_binary = true, .hold = hold,
+                                  .phase_inc = 0x12345678u, .fast = true, .fs = 1250000 };
+        a.agc = b.agc = true;
+        sdr_dsp_init(&a, &c);
+        sdr_dsp_init(&b, &c);
+        for (unsigned r = 0; r < 200; r++) {
+            for (unsigned i = 0; i < 2 * SDR_BLOCK_MAX; i++) iq[i] = (int16_t)((i * 2654435761u + r * 40503u) >> 12);
+            sdr_dsp_process(&a, iq, SDR_BLOCK_MAX, x);
+            const size_t nbb = sdr_dsp_filter(&b, iq, SDR_BLOCK_MAX);
+            const uint64_t base = 1000000u + r;              /* auch ungerade Positionen */
+            const size_t j0 = sdr_split_point(base, nbb, hold, 2, 0.3f);
+            if (j0 > nbb || (j0 < nbb && (base + (uint64_t)j0 * hold) % 32)) return 1;
+            if (base % 32 == 0 && j0 == nbb) return 1;       /* ausgerichtet: muss teilen */
+            if (j0 < nbb) sdr_dsp_mix(&b, j0, nbb - j0, y + j0 * hold);
+            sdr_dsp_mix(&b, 0, j0, y);
+            sdr_dsp_commit(&b, nbb);
+            if (memcmp(x, y, nbb * hold * sizeof *x)) return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const uint32_t fs = 250000; const float shift = 1233000.0f; const float ref = 50e6f;
@@ -192,6 +221,7 @@ int main(int argc, char **argv)
         CHECK(sdr_silence_code(8, true) == 0x80 && sdr_silence_code(16, true) == 0x8000, "Stille-Code 8/16 Bit unveraendert");
     }
 
+    CHECK(test_fast_split() == 0, "FAST-Pfad / Trennpunkt");
     printf(fails ? "\n%d FEHLER\n" : "\nalle Tests OK\n", fails);
     return fails ? 1 : 0;
 }

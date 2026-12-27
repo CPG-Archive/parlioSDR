@@ -371,6 +371,21 @@ size_t SDR_HOT sdr_dsp_process(sdr_dsp_t *d, const int16_t *iq, size_t n, void *
     return m;
 }
 
+size_t sdr_split_point(uint64_t base, size_t nbb, int hold, int bps, float split)
+{
+    if (nbb < 256) return nbb;
+    const uint64_t step = 64 / (uint64_t)bps;                 /* Samples je Cacheline */
+    uint64_t pos = base + (uint64_t)((float)nbb * split) * (uint64_t)hold;
+    pos = (pos + step - 1) / step * step;
+    /* Hoechstens hold Versuche: danach wiederholen sich die Reste, es gibt dann keinen Trennpunkt */
+    for (int i = 0; i < hold; i++, pos += step) {
+        if ((pos - base) % (uint64_t)hold) continue;
+        const uint64_t j0 = (pos - base) / (uint64_t)hold;
+        return j0 < nbb ? (size_t)j0 : nbb;
+    }
+    return nbb;
+}
+
 /* Lastmodell aus gezaehlten RISC-V-Instruktionen (riscv32-esp-elf-gcc 15, -O3):
  *   Gain 12, HB1(K=6) 81, HB2(K=3) 2*55 je Eingangssample (HQ), Mischer 19 je Ausgangssample,
  *   1,2 Takte/Instruktion.  HQ stimmt mit der Messung (21 % @ 250 ksps/1 MS/s) ueberein.

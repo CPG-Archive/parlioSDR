@@ -18,7 +18,6 @@
 static const char *TAG = "usb_net";
 
 static esp_netif_t *s_netif = NULL;
-static volatile bool s_host_up = false;
 
 // --- lwIP -> USB: ein Ethernet-Rahmen an den Host --------------------------------------------
 static esp_err_t netif_transmit(void *h, void *buffer, size_t len)
@@ -42,18 +41,10 @@ static esp_err_t usb_recv(void *buffer, uint16_t len, void *ctx)
 {
     (void)ctx;
     if (!s_netif) return ESP_OK;
-    s_host_up = true;                  // erster Rahmen vom Host: Verbindung ist in Betrieb
     void *copy = malloc(len);          // TinyUSB gibt seinen Puffer nach dem Callback zurueck
     if (!copy) return ESP_ERR_NO_MEM;
     memcpy(copy, buffer, len);
     return esp_netif_receive(s_netif, copy, len, NULL);   // lwIP gibt copy ueber netif_free_rx frei
-}
-
-static void usb_net_init_cb(void *ctx)
-{
-    (void)ctx;
-    s_host_up = true;
-    ESP_LOGI(TAG, "Host hat die USB-Netzwerkschnittstelle aktiviert");
 }
 
 esp_err_t usb_net_start(void)
@@ -119,7 +110,6 @@ esp_err_t usb_net_start(void)
     tinyusb_net_config_t net_cfg = {
         .on_recv_callback = usb_recv,
         .free_tx_buffer = NULL,
-        .on_init_callback = usb_net_init_cb,
         .user_context = NULL,
     };
     memcpy(net_cfg.mac_addr, mac_host, 6);
@@ -133,7 +123,6 @@ esp_err_t usb_net_start(void)
 }
 
 esp_netif_t *usb_net_netif(void) { return s_netif; }
-// tud_network_init_cb() kommt schon waehrend tinyusb_driver_install() und damit vor tinyusb_net_init(),
-// also bevor unser Callback eingetragen ist. Massgeblich sind daher: Host hat das Geraet konfiguriert
-// (tud_mounted) oder schon Rahmen geschickt.
-bool usb_net_host_up(void) { return s_host_up || tud_mounted(); }
+// tud_ready() = vom Host konfiguriert und nicht suspendiert. Das Kabel hat keine VBUS-Ader, ein Abziehen
+// zeigt sich daher als Suspend (auch ein schlafender Host zaehlt als "kein Host").
+bool usb_net_host_up(void) { return tud_ready(); }
