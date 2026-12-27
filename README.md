@@ -178,6 +178,15 @@ gcc -O2 -I main -o test/host_duc test/host_duc.c main/duc_proto.c main/sdr_dsp.c
 ./test/host_duc /tmp/duc_out.bin && python3 test/analyze_duc.py /tmp/duc_out.bin
 ```
 
+## DAC hardware design
+
+For many users it may be a challenge to design and manufacture an own HAT board carrying the DAC and other optional components. Luckily there are already ready-made breakout boards available for 
+* 8-bit R2R network
+* 14-bit parallel DAC board with AD9744 DAC, reconstruction filter and a two stage OPA965 amplifier
+
+By using one of those, the user needs only to take care for the right wire connection from one pinheader to another. Supplier can be found on the Internet. 
+ 
+
 ## Changes December 2026 (ESP32-P4 rev 3.1, Waveshare ESP32-P4-Module-DEV-KIT, 14-bit AD9744)
 
 Tested with the COHI-Player at 1.25 MSps, medium wave (shift 1.125 MHz, N = 4, PARLIO 5 MHz).
