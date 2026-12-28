@@ -124,6 +124,10 @@ What the existing control commands mean in `duc` mode:
 **DAC settings are fixed at compile time.** The DAC is wired permanently to the ESP32. Set it up with
 `idf.py menuconfig` -> "parlioSDR DAC" (no source edits needed):
 
+![dac_menucfg1](/www/dac_menucfg1.png)
+
+![dac_menucfg2](/www/dac_menucfg2.png)
+
 | option | default | used in |
 |---|---|---|
 | DAC resolution 8, 10, 12, 14, 16 bit | 14 bit | DUC |
