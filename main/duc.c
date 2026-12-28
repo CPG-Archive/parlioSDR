@@ -119,7 +119,7 @@ typedef struct {
     int      n, bits, cores;
     float    load_pct, lead_ms, gain, peak;
     float    load0_pct, split;
-    float    parse_pct, idle_pct;   /* Diagnose: Protokoll-Parser (net-Task, Core 1), dsp_task wartet auf Daten */  /* Zwei Cores: Auslastung des Mischer-Workers auf Core 0, aktueller Mischer-Anteil von Core 1 */
+    float    parse_pct, idle_pct;   /* Diagnose: Protokoll-Parser (net-Task, Core 0), dsp_task wartet auf Daten */  /* Zwei Cores: Auslastung des Mischer-Workers auf Core 0, aktueller Mischer-Anteil von Core 1 */
     uint32_t underruns;
     bool     output_running;
     bool     configured;
@@ -251,11 +251,7 @@ static esp_err_t out_open(const sdr_plan_t *pl, int bits, bool offset_binary)
         .clk_out_gpio_num = s_hw.clk_pin,
         .valid_gpio_num = -1,
         .output_clk_freq_hz = pl->fs_out,
-        /* AD9744 uebernimmt die Daten mit der STEIGENDEN Taktflanke. Standard (0) waere PARLIO_SAMPLE_EDGE_NEG:
-         * die Daten wechseln dann genau an der steigenden Flanke -> Setup/Hold verletzt, Bitfehler = Rauschen.
-         * Mit POS wechseln die Daten an der fallenden Flanke (halbe Taktperiode Reserve). Liegt ein
-         * invertierender Treiber zwischen ESP und DAC, hier PARLIO_SAMPLE_EDGE_NEG eintragen. */
-        .sample_edge = PARLIO_SAMPLE_EDGE_POS,
+        .sample_edge = s_hw.latch_rising ? PARLIO_SAMPLE_EDGE_POS : PARLIO_SAMPLE_EDGE_NEG,
         .trans_queue_depth = 2,
         .max_transfer_size = o.ring_bytes,
     };
@@ -313,7 +309,8 @@ static void ring_reserve(size_t n)
     int64_t pn = played_now();
     int64_t lead = (int64_t)o.s_wr - pn;
     if (lead * 1000000 / (int64_t)o.fs_out < LEAD_MIN_US) {          /* Underrun */
-        uint64_t neu = (uint64_t)(pn + o.lead_target / 2);
+        /* auf 64 Samples aufrunden, damit die Zwei-Core-Aufteilung weiter einen Trennpunkt findet */
+        uint64_t neu = ((uint64_t)(pn + o.lead_target / 2) + 63) & ~63ULL;
         ring_silence(o.s_wr, neu - o.s_wr);                           /* Veraltetes (letzte Umdrehung) loeschen */
         o.underruns++;
         o.s_wr = neu;
@@ -357,7 +354,7 @@ static bool ring_keep_silent(void)
     int64_t pn = played_now();
     int64_t lead = (int64_t)o.s_wr - pn;
     if (lead >= o.lead_target / 2) return false;
-    uint64_t neu = (uint64_t)(pn + o.lead_target);
+    uint64_t neu = ((uint64_t)(pn + o.lead_target) + 63) & ~63ULL;   /* 64er-Raster, siehe ring_reserve() */
     if (neu <= o.s_wr) return false;
     ring_silence(o.s_wr, neu - o.s_wr);
     o.s_wr = neu;
@@ -566,14 +563,7 @@ static void dsp_task(void *arg)
                 const uint64_t base = o.s_wr;
                 /* Aufteilungspunkt so legen, dass die Grenze im Ring auf einer 64-Byte-Cacheline liegt
                  * (beide Cores schreiben und synchronisieren ihren Teil selbst). */
-                size_t j0 = nbb;
-                if (nbb >= 256) {
-                    const uint64_t step = 64 / (uint64_t)c.bps;            /* Samples je Cacheline */
-                    uint64_t pos = base + (uint64_t)((float)nbb * c.split) * (uint64_t)c.hold;
-                    pos = (pos + step - 1) / step * step;
-                    while ((pos - base) % (uint64_t)c.hold) pos += step;
-                    if (pos - base < outn) j0 = (size_t)((pos - base) / (uint64_t)c.hold);
-                }
+                const size_t j0 = sdr_split_point(base, nbb, c.hold, c.bps, c.split);
                 if (j0 < nbb) {
                     s_job.d = S.dsp; s_job.first = j0; s_job.count = nbb - j0;
                     s_job.out = S.stage + j0 * (size_t)c.hold * (size_t)c.bps;

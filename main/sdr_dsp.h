@@ -99,6 +99,10 @@ size_t sdr_dsp_filter(sdr_dsp_t *d, const int16_t *iq, size_t n_iq);
 size_t sdr_dsp_mix(sdr_dsp_t *d, size_t first, size_t count, void *out);   /* FAST: rechnet bb[first..] selbst (Halbband 2) */
 void   sdr_dsp_commit(sdr_dsp_t *d, size_t nbb);
 
+/* Zwei Cores: erster bb-Index, den der zweite Core rechnet (nbb = nicht teilen). base = absolute Sampleposition
+ * des Blocks im Ring; die Grenze liegt auf einer 64-Byte-Cacheline. Terminiert fuer jedes base. */
+size_t sdr_split_point(uint64_t base, size_t nbb, int hold, int bps, float split);
+
 /* Geschaetzte Auslastung eines Cores in % (Modell aus Instruktionszaehlung). */
 float sdr_est_load_pct(uint32_t fs, uint32_t fs_out, bool fast, uint32_t cpu_mhz);
 /* Zyklen/s fuer Filterstufe und Mischer getrennt (Modell). */

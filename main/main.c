@@ -5,24 +5,8 @@
 // #include "esp32_p4_wifi6_dev_kit.h"
 // #include "esp32_p4_eth.h"
 
-// --- Software-DUC: fest verbauter DAC (Kompilierzeit) ------------------------------------------
-// Aufloesung des am ESP32 angeschlossenen DAC: 8, 10, 12, 14 oder 16 Bit. Der DAC haengt rechtsbuendig
-// an SD0..SD(n-1), z.B. ein 10-Bit-DAC an SD0..SD9, ein 14-Bit-DAC an SD0..SD13 (wie der COHIRADIAStreamer
-// es im "raw"-Betrieb erwartet). Nur der Software-DUC wertet das aus; der Modus "raw" ist davon unabhaengig.
-#define PARLIOSDR_DAC_BITS 14            // AD9744: 14 Bit an SD0..SD13
-
-#ifndef PARLIOSDR_DAC_BITS
-#define PARLIOSDR_DAC_BITS 16
-#endif
-
-// 1 = DAC erwartet Offset-Binary (R2R-Leiter, unsigned), 0 = Zweierkomplement (Startwert, per "duc offset" aenderbar)
-#define PARLIOSDR_DAC_OFFSET_BINARY 1
-
-#ifndef PARLIOSDR_DAC_OFFSET_BINARY
-#define PARLIOSDR_DAC_OFFSET_BINARY 0
-#endif
-_Static_assert(PARLIOSDR_DAC_BITS == 8 || PARLIOSDR_DAC_BITS == 10 || PARLIOSDR_DAC_BITS == 12 ||
-               PARLIOSDR_DAC_BITS == 14 || PARLIOSDR_DAC_BITS == 16, "PARLIOSDR_DAC_BITS muss 8, 10, 12, 14 oder 16 sein");
+// DAC-Aufloesung, Zahlenformat und Taktflanke: idf.py menuconfig -> "parlioSDR DAC"
+#include "dac_config.h"
 
 
 
@@ -120,7 +104,8 @@ static void ipmon_task(void *pv) {
         }
         // USB-NCM: mDNS auf der USB-Schnittstelle einschalten, sobald der Host sie aktiviert hat
         static bool usb_announced = false;
-        if (s_mdns_ok && !usb_announced && usb_net_netif() && usb_net_host_up()) {
+        if (!usb_net_host_up()) usb_announced = false;      // nach erneutem Anstecken wieder bekannt geben
+        else if (s_mdns_ok && !usb_announced && usb_net_netif()) {
             usb_announced = true;
             // Freier mDNS-Platz noetig: CONFIG_MDNS_MAX_INTERFACES minus vordefinierte Schnittstellen
             // (sdkconfig: WLAN-STA/AP-Vorgaben aus, es gibt kein WLAN). Sonst ESP_ERR_NO_MEM.
@@ -283,11 +268,7 @@ static esp_err_t parlio_apply(float msps, int width) {
         .clk_in_gpio_num = ADC_CLK_PIN,
         .valid_gpio_num = -1,
         .output_clk_freq_hz = freq_hz,
-        /* AD9744 uebernimmt die Daten mit der STEIGENDEN Taktflanke. Standard (0) waere PARLIO_SAMPLE_EDGE_NEG:
-         * die Daten wechseln dann genau an der steigenden Flanke -> Setup/Hold verletzt, Bitfehler = Rauschen.
-         * Mit POS wechseln die Daten an der fallenden Flanke (halbe Taktperiode Reserve). Liegt ein
-         * invertierender Treiber zwischen ESP und DAC, hier PARLIO_SAMPLE_EDGE_NEG eintragen. */
-        .sample_edge = PARLIO_SAMPLE_EDGE_POS,
+        .sample_edge = PARLIOSDR_DAC_SAMPLE_EDGE,   // siehe dac_config.h
         .trans_queue_depth = 2,
         .max_transfer_size = BUFFER_SIZE,
     };
@@ -689,6 +670,7 @@ void app_main(void) {
                                       SD8, SD9, SD10, SD11, SD12, SD13, SD14, SD15 };
     const duc_hw_t duc_hw = { .data_pins = duc_pins, .clk_pin = DAC_CLK_PIN,
                               .dac_bits = PARLIOSDR_DAC_BITS, .dac_offset_binary = PARLIOSDR_DAC_OFFSET_BINARY,
+                              .latch_rising = PARLIOSDR_DAC_SAMPLE_EDGE == PARLIO_SAMPLE_EDGE_POS,
                               .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
     ESP_ERROR_CHECK(duc_init(&duc_hw));
 
