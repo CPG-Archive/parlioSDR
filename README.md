@@ -270,9 +270,9 @@ DUC mode via LAN and via USB (Raspberry Pi 4), without underruns.
 * TinyUSB task on core 0. Buffers in `sdkconfig`: NCM OUT 6 x 8192, IN 3 x 3200 bytes. `esp_tinyusb` limits the
   NTB size to 10240 bytes (a larger value is silently reset to 3200 by the build); the NTB size has little influence
   on the throughput (3200: 15.8 MiB/s, 8192: 16.7 MiB/s).
-* TCP receive settings in `sdkconfig` (for LAN and USB): `CONFIG_LWIP_TCP_WND_DEFAULT=65535` (was 16384),
-  `CONFIG_LWIP_TCP_RECVMBOX_SIZE=64` (was 16), `CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64` (was 32),
-  `CONFIG_LWIP_IRAM_OPTIMIZATION=y`. This raised the USB throughput from 12.4 to 16.7 MiB/s.
+* TCP receive settings in `sdkconfig.defaults` (for LAN and USB): `CONFIG_LWIP_TCP_WND_DEFAULT=16384`,
+  `CONFIG_LWIP_TCP_RECVMBOX_SIZE=16`, `CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64`, `CONFIG_LWIP_IRAM_OPTIMIZATION=y`.
+  A window of 65535 with a mailbox of 64 gave more USB throughput, but raw HF samples arrived choppy.
 
 Hardware (Waveshare ESP32-P4-Module-DEV-KIT):
 
@@ -294,7 +294,7 @@ ping -c 3 192.168.7.1
 echo -n "ip" | nc -w 1 192.168.7.1 5000
 ```
 
-Throughput: measured approx. 16.7 MiB/s (approx. 140 Mbit/s) via USB with the Raspberry Pi 5 - more than Ethernet
+Throughput: with a TCP window of 65535 (not the current 16384) measured approx. 16.7 MiB/s (approx. 140 Mbit/s) via USB with the Raspberry Pi 5 - more than Ethernet
 (IP101, 100 Mbit/s, approx. 11 MiB/s), far below the 480 Mbit/s of the bus. The limit is the processing per network
 packet in the ESP32 (approx. 12,000 packets/s), not the USB transfers. Raw mode with 16-bit words therefore works up
 to **5 MSps** (9.5 MiB/s, tested with the COHI-Player, `smisdr_format: 14`, `smisdr_offset: true`); at 10 MSps
