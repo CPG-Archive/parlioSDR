@@ -55,7 +55,7 @@ A typical start looks like this (shortened; the log messages of the firmware are
 ```
 PARLIOSDR: Board: Waveshare ESP32-P4-Module-DEV-KIT
 PARLIOSDR: DAC: ad9744, 14 Bit
-DACOUT: ad9744: 8 Leitungen, 8-Bit-Bus, 5.000 MSPS (Takt: PLL_F160M, Teiler 32.00)
+DACOUT: ad9744: 14 Leitungen, 16-Bit-Bus, 5.000 MSPS (Takt: PLL_F160M, Teiler 32.00)
 PARLIOSDR: Control-Server lauscht auf Port 5000
 PARLIOSDR: Warte auf TCP Daten-Verbindung (Port 1234)...
 PARLIOSDR: Ethernet OK! IP: 192.168.1.71
