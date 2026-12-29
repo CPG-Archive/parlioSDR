@@ -1,0 +1,43 @@
+{
+ "source": "schematic PDF of the board (header symbol, not the physical board outline)",
+ "headers": [
+  {
+   "name": "P6 (40 pin)",
+   "rows": [
+    [{"pin": 2, "label": "3V3"}, {"pin": 1, "label": "5V"}],
+    [{"pin": 4, "label": "GPIO7"}, {"pin": 3, "label": "5V"}],
+    [{"pin": 6, "label": "GPIO8"}, {"pin": 5, "label": "GND"}],
+    [{"pin": 8, "label": "GPIO23"}, {"pin": 7, "label": "GPIO37"}],
+    [{"pin": 10, "label": "GND"}, {"pin": 9, "label": "GPIO38"}],
+    [{"pin": 12, "label": "GPIO21"}, {"pin": 11, "label": "GPIO22"}],
+    [{"pin": 14, "label": "GPIO20"}, {"pin": 13, "label": "GND"}],
+    [{"pin": 16, "label": "GPIO6"}, {"pin": 15, "label": "GPIO5"}],
+    [{"pin": 18, "label": "3V3"}, {"pin": 17, "label": "GPIO4"}],
+    [{"pin": 20, "label": "GPIO3"}, {"pin": 19, "label": "GND"}],
+    [{"pin": 22, "label": "GPIO2"}, {"pin": 21, "label": "GPIO1"}],
+    [{"pin": 24, "label": "GPIO0"}, {"pin": 23, "label": "GPIO36"}],
+    [{"pin": 26, "label": "GND"}, {"pin": 25, "label": "GPIO32"}],
+    [{"pin": 28, "label": "GPIO24"}, {"pin": 27, "label": "GPIO25"}],
+    [{"pin": 30, "label": "GPIO33"}, {"pin": 29, "label": "GND"}],
+    [{"pin": 32, "label": "GPIO26"}, {"pin": 31, "label": "GPIO54"}],
+    [{"pin": 34, "label": "GPIO48"}, {"pin": 33, "label": "GND"}],
+    [{"pin": 36, "label": "GPIO53"}, {"pin": 35, "label": "GPIO46"}],
+    [{"pin": 38, "label": "GPIO47"}, {"pin": 37, "label": "GPIO27"}],
+    [{"pin": 40, "label": "GND"}, {"pin": 39, "label": "GPIO45"}]
+   ]
+  }
+ ],
+ "reserved": {
+   "45": "switches the SD card supply (MOSFET gate, 10k to GND)",
+   "54": "reset (CHIP_PU) of the on-board ESP32-C6"
+ },
+ "notes": {
+   "6": "connected to IO2 of the on-board ESP32-C6",
+   "14": "SDIO bus to the on-board ESP32-C6",
+   "15": "SDIO bus to the on-board ESP32-C6",
+   "16": "SDIO bus to the on-board ESP32-C6",
+   "17": "SDIO bus to the on-board ESP32-C6",
+   "18": "SDIO bus to the on-board ESP32-C6",
+   "19": "SDIO bus to the on-board ESP32-C6"
+ }
+}

@@ -1,0 +1,54 @@
+{
+ "source": "schematic PDF of the board (header symbol, not the physical board outline)",
+ "headers": [
+  {
+   "name": "P1 (2x13)",
+   "rows": [
+    [{"pin": 1, "label": "3V3"}, {"pin": 2, "label": "5V"}],
+    [{"pin": 3, "label": "GPIO7"}, {"pin": 4, "label": "5V"}],
+    [{"pin": 5, "label": "GPIO8"}, {"pin": 6, "label": "GND"}],
+    [{"pin": 7, "label": "GPIO23"}, {"pin": 8, "label": "GPIO37"}],
+    [{"pin": 9, "label": "GND"}, {"pin": 10, "label": "GPIO38"}],
+    [{"pin": 11, "label": "GPIO5"}, {"pin": 12, "label": "GPIO4"}],
+    [{"pin": 13, "label": "GPIO20"}, {"pin": 14, "label": "GND"}],
+    [{"pin": 15, "label": "GPIO21"}, {"pin": 16, "label": "GPIO22"}],
+    [{"pin": 17, "label": "3V3"}, {"pin": 18, "label": "GPIO24"}],
+    [{"pin": 19, "label": "GPIO25"}, {"pin": 20, "label": "GND"}],
+    [{"pin": 21, "label": "GPIO26"}, {"pin": 22, "label": "GPIO27"}],
+    [{"pin": 23, "label": "GPIO32"}, {"pin": 24, "label": "GPIO33"}],
+    [{"pin": 25, "label": "GND"}, {"pin": 26, "label": "GPIO36"}]
+   ]
+  },
+  {
+   "name": "P2 (2x13)",
+   "rows": [
+    [{"pin": 1, "label": "5V"}, {"pin": 2, "label": "VO4"}],
+    [{"pin": 3, "label": "GND"}, {"pin": 4, "label": "GND"}],
+    [{"pin": 5, "label": "3V3"}, {"pin": 6, "label": "GPIO0"}],
+    [{"pin": 7, "label": "GND"}, {"pin": 8, "label": "GPIO1"}],
+    [{"pin": 9, "label": "GPIO3"}, {"pin": 10, "label": "GND"}],
+    [{"pin": 11, "label": "GPIO2"}, {"pin": 12, "label": "GPIO6"}],
+    [{"pin": 13, "label": "GPIO54"}, {"pin": 14, "label": "GPIO53"}],
+    [{"pin": 15, "label": "GPIO47"}, {"pin": 16, "label": "GPIO48"}],
+    [{"pin": 17, "label": "GPIO46"}, {"pin": 18, "label": "GND"}],
+    [{"pin": 19, "label": "GPIO45"}, {"pin": 20, "label": "C6_U0RXD"}],
+    [{"pin": 21, "label": "C6_IO12"}, {"pin": 22, "label": "C6_U0TXD"}],
+    [{"pin": 23, "label": "C6_IO13"}, {"pin": 24, "label": "C6_IO9"}],
+    [{"pin": 25, "label": "GND"}, {"pin": 26, "label": "GND"}]
+   ]
+  }
+ ],
+ "reserved": {
+   "45": "switches the SD card supply (MOSFET gate, 10k to GND)",
+   "54": "reset (CHIP_PU) of the on-board ESP32-C6"
+ },
+ "notes": {
+   "6": "connected to IO2 of the on-board ESP32-C6",
+   "14": "SDIO bus to the on-board ESP32-C6",
+   "15": "SDIO bus to the on-board ESP32-C6",
+   "16": "SDIO bus to the on-board ESP32-C6",
+   "17": "SDIO bus to the on-board ESP32-C6",
+   "18": "SDIO bus to the on-board ESP32-C6",
+   "19": "SDIO bus to the on-board ESP32-C6"
+ }
+}

@@ -55,7 +55,7 @@ A typical start looks like this (shortened; the log messages of the firmware are
 ```
 PARLIOSDR: Board: Waveshare ESP32-P4-Module-DEV-KIT
 PARLIOSDR: DAC: ad9744, 14 Bit
-DACOUT: ad9744: 14 Leitungen, 16-Bit-Bus, 5.000 MSPS (Takt: PLL_F160M, Teiler 32.00)
+DACOUT: raw (ad9744): 16 Leitungen, 16-Bit-Bus, 5.000 MSPS (Takt: PLL_F160M, Teiler 32.00)
 PARLIOSDR: Control-Server lauscht auf Port 5000
 PARLIOSDR: Warte auf TCP Daten-Verbindung (Port 1234)...
 PARLIOSDR: Ethernet OK! IP: 192.168.1.71
@@ -219,6 +219,12 @@ these n pins (and the clock pin) are driven; the pins above stay free. An 8 bit 
 stream always carries 14-bit samples and `width 16` (that describes the FPGA bus, not the DAC), so the DAC resolution
 is not taken from the stream. `duc offset on|off` can still override the code format at runtime.
 
+### Pin planner
+
+To change the wiring without editing headers, use the Qt tool [tools/pinplanner](tools/pinplanner/): it shows board and
+DAC, lets you wire them by drag and drop, checks the pins and generates the files for the build
+(`projects/<name>/`).
+
 ## DAC hardware design
 
 For many users it may be a challenge to design and manufacture an own HAT board carrying the DAC and other optional components. Luckily there are already ready-made breakout boards available for 
@@ -241,8 +247,12 @@ Own board designs are collected per DAC in `dac/<name>/hardware/` (no design fil
 * **Bug fix:** in two-core DUC mode the firmware could hang in an endless loop after an underrun or a data pause.
 * **USB:** the control command `ip` reports whether a USB host is active, and mDNS announces itself on USB again
   when the host comes back.
+* **Pin assignment:** data lines moved off GPIO45 (SD card supply) and GPIO54 (ESP32-C6 reset): NANO `SD3` 45 -> 26
+  and `SD6` 54 -> 27, both WIFI6 boards `SD15` 45 -> 46. **Existing wiring on these boards has to be changed.**
 * **Configuration:** `sdkconfig.defaults` replaces the committed `sdkconfig`. When updating an existing clone, delete
   the old `sdkconfig` before building, then select board and DAC again.
+* **Pin planner:** Qt tool to wire DAC and board graphically and to create new boards and DACs
+  ([tools/pinplanner](tools/pinplanner/)). menuconfig has a new entry "Custom ... directory" for board and DAC.
 * **TCP:** receive window 16384 and receive mailbox 16. With 65535 / 64, raw HF samples arrived choppy.
 
 ## Changes December 2026 (ESP32-P4 rev 3.1, Waveshare ESP32-P4-Module-DEV-KIT, 14-bit AD9744)

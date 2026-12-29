@@ -16,7 +16,14 @@ menu "parlioSDR Board"
             bool "Waveshare ESP32-P4-WIFI6-POE-ETH"
         config PARLIOSDR_BOARD_ETH
             bool "Waveshare ESP32-P4-ETH"
+        config PARLIOSDR_BOARD_CUSTOM
+            bool "Custom board directory (tools/pinplanner)"
     endchoice
+
+    config PARLIOSDR_BOARD_DIR
+        string "Directory with board.h, relative to the project root"
+        depends on PARLIOSDR_BOARD_CUSTOM
+        default "projects/my_project"
 
 endmenu
 
@@ -36,7 +43,14 @@ menu "parlioSDR DAC"
             bool "R2R ladder, 10 bit"
         config PARLIOSDR_DAC_GENERIC
             bool "Other parallel DAC (set the properties below)"
+        config PARLIOSDR_DAC_CUSTOM
+            bool "Custom DAC directory (tools/pinplanner)"
     endchoice
+
+    config PARLIOSDR_DAC_DIR
+        string "DAC directory, relative to the project root (dac/<name>)"
+        depends on PARLIOSDR_DAC_CUSTOM
+        default "dac/ad9744"
 
     choice PARLIOSDR_DAC_RESOLUTION
         prompt "DAC resolution"

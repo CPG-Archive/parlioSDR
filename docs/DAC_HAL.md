@@ -22,6 +22,10 @@ The HAL only supplies parameters (`dac_desc_t` in `dac/dac.h`); there is no func
 2. Entry in `choice PARLIOSDR_BOARD` in `main/Kconfig.projbuild`.
 3. Branch in `main/CMakeLists.txt`.
 
+## Without editing Kconfig and CMake
+[tools/pinplanner](../tools/pinplanner/) creates boards and DACs that are selected by directory
+(`PARLIOSDR_BOARD_CUSTOM` / `PARLIOSDR_BOARD_DIR`, `PARLIOSDR_DAC_CUSTOM` / `PARLIOSDR_DAC_DIR`).
+
 ## Open items
 - Left-aligned wiring (`lsb_pos`): all current DACs are right-aligned.
 - `init` / power-down hooks: none of the current DACs needs them.
