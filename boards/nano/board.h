@@ -9,7 +9,7 @@
 #define SD0 6
 #define SD1 53
 #define SD2 48
-#define SD3 45
+#define SD3 32
 #define SD4 46
 #define SD5 47
 #define SD6 54
