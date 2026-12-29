@@ -72,6 +72,9 @@ echo -n "width 8"   | nc -w 1 192.168.1.71 5000    # 8 bit bus
 echo -n "width 16"  | nc -w 1 192.168.1.71 5000    # 16 bit bus
 ```
 
+At start the `raw` mode uses 5 MSPS and a bus width that matches the selected DAC (8 bit for an 8 bit DAC, otherwise
+16 bit). A client that sends 8 bit samples to a wider DAC has to set `width 8`.
+
 Apps like COHIRADIAStreamer (https://github.com/radiolab81/COHIRADIAStreamer) will do the config on-the-fly.
 
 The pin assignment of the header to the DAC (or ADC) is listed per board in [boards/](boards/).
