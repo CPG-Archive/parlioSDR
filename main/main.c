@@ -585,6 +585,7 @@ void app_main(void) {
                                       SD8, SD9, SD10, SD11, SD12, SD13, SD14, SD15 };
     ESP_ERROR_CHECK(dac_out_init(duc_pins, DAC_CLK_PIN, ADC_CLK_PIN));
     ESP_LOGI(TAG, "DAC: %s, %d Bit", dac.name, dac.bits);
+    current_width = dac.bits > 8 ? 16 : 8;   // Startwert im Raw-Modus passend zum DAC, per "width" aenderbar
     const duc_hw_t duc_hw = { .dac = &dac, .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
     ESP_ERROR_CHECK(duc_init(&duc_hw));
 

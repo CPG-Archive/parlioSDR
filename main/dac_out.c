@@ -79,8 +79,8 @@ esp_err_t dac_out_open(dac_out_owner_t owner, uint32_t freq_hz, int bus_width, i
     else if ((e = parlio_tx_unit_enable(s_unit)) != ESP_OK) { parlio_del_tx_unit(s_unit); s_unit = NULL; }
     if (e == ESP_OK) {
         s_owner = owner;
-        ESP_LOGI(TAG, "%s: %d Leitungen, %d-Bit-Bus, %.3f MSPS (Takt: %s, Teiler %.2f)",
-                 dac.name, n_pins, bus_width, freq_hz / 1e6, clk.src_name, clk.div);
+        ESP_LOGI(TAG, "%s (%s): %d Leitungen, %d-Bit-Bus, %.3f MSPS (Takt: %s, Teiler %.2f)",
+                 owner == DAC_OUT_RAW ? "raw" : "DUC", dac.name, n_pins, bus_width, freq_hz / 1e6, clk.src_name, clk.div);
     } else {
         ESP_LOGE(TAG, "PARLIO: %s", esp_err_to_name(e));
     }
