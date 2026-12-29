@@ -22,7 +22,7 @@
 #define SD12 25
 #define SD13 26
 #define SD14 27
-#define SD15 48   // war 45: GPIO45 schaltet auf dem DEV-KIT die SD-Karten-Versorgung (Q1-Gate, 10k nach GND)
+#define SD15 46   // war 45: GPIO45 schaltet die SD-Karten-Versorgung
 
 /* Steuer-Signale: (Taktet die Daten in den DAC, wenn benötigt) */
 #define DAC_CLK_PIN 47

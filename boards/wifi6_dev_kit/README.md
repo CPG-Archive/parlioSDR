@@ -19,5 +19,5 @@ Selection: `idf.py menuconfig` -> "parlioSDR Board". Pin assignment and board pr
 | SD12 | 25 |
 | SD13 | 26 |
 | SD14 | 27 |
-| SD15 | 48 |
+| SD15 | 46 |
 | DAC_CLK | 47 |
