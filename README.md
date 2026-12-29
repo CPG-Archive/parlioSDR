@@ -177,6 +177,12 @@ DAC and board are wired permanently, so both are selected at compile time with `
 | R2R ladder, 10 bit | [dac/r2r10](dac/r2r10/) | 10 |
 | Other parallel DAC | [dac/generic](dac/generic/) | 8, 10, 12, 14 or 16, set in menuconfig |
 
+![dac_menucfg1](/www/dac_menucfg1.png)
+
+![dac_menucfg2](/www/dac_menucfg2.png)
+
+![dac_menucfg3](/www/dac_menucfg3.png)
+
 **Menu "parlioSDR Board"** - each board has a folder with `board.h` (pin assignment, I/O voltage, PHY address):
 
 | menuconfig | folder |
@@ -186,6 +192,10 @@ DAC and board are wired permanently, so both are selected at compile time with `
 | Waveshare ESP32-P4-WIFI6-DEV-KIT | [boards/wifi6_dev_kit](boards/wifi6_dev_kit/) |
 | Waveshare ESP32-P4-WIFI6-POE-ETH | [boards/wifi6_poe_eth](boards/wifi6_poe_eth/) |
 | Waveshare ESP32-P4-ETH | [boards/eth](boards/eth/) |
+
+![board_menucfg1](/www/board_menucfg1.png)
+
+![board_menucfg2](/www/board_menucfg2.png)
 
 See [docs/DAC_HAL.md](docs/DAC_HAL.md) for the structure and how to add a DAC or a board.
 
