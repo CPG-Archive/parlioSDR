@@ -7,7 +7,7 @@ Selection: `idf.py menuconfig` -> "parlioSDR Board". Pin assignment and board pr
 | SD0 | 6 |
 | SD1 | 53 |
 | SD2 | 48 |
-| SD3 | 45 |
+| SD3 | 32 |
 | SD4 | 46 |
 | SD5 | 47 |
 | SD6 | 54 |
