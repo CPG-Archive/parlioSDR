@@ -473,6 +473,11 @@ void control_task(void *pv) {
                 if (w == 8 || w == 16) {
                     current_width = w;
                     changed = true;
+                    // Nur ein Hinweis, der Befehl gilt trotzdem: ein FPGA braucht z.B. immer 16 Bit
+                    if (w != (dac.bits > 8 ? 16 : 8))
+                        ESP_LOGW(TAG, "raw: width %d passt nicht zum DAC (%s, %d Bit), Daten gehen 1:1 an den Bus. "
+                                      "I/Q-Strom ohne FPGA: \"mode duc\"; fertige HF-Samples: DAC-Breite im Client pruefen",
+                                 w, dac.name, dac.bits);
                 }
             }
 
