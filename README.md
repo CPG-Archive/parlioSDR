@@ -11,6 +11,7 @@ Original author: radiolab81. Extensions by CPG-Archive:
 - **v2** (RL81): software-DUC
 - **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local (see [Changes December 2026](#changes-december-2026-esp32-p4-rev-31-waveshare-esp32-p4-module-dev-kit-14-bit-ad9744) below)
 - **v3.1** (RL81, 29.12.2026): DAC abstraction layer and board selection, both chosen in `idf.py menuconfig`, plus fixes (see [Changes in v3.1](#changes-in-v31))
+- **v3.2** (RL81, 29.12.2026): new Qt pin planner to wire boards and DACs graphically ([tools/pinplanner](tools/pinplanner/)), data lines moved off the SD card and ESP32-C6 reset pins (NANO and WIFI6 boards need rewiring), and `raw` mode now starts with a bus width matching the DAC.
 
 For high-speed connection of a DAC/ADC in SDR applications, some new MCUs from Espressif, like the ESP32-P4, offer the PARLIO/Parallel IO Interface.
 https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/parlio/index.html
@@ -237,6 +238,13 @@ By using one of those, the user only needs to take care of the right wire connec
 
 Own board designs are collected per DAC in `dac/<name>/hardware/` (no design files there yet).
 
+## Changes in v3.2
+
+* **Pin assignment:** data lines moved off GPIO45 (SD card supply) and GPIO54 (ESP32-C6 reset): NANO `SD3` 45 -> 26
+  and `SD6` 54 -> 27, both WIFI6 boards `SD15` 45 -> 46. **Existing wiring on these boards has to be changed.**
+* **Pin planner:** Qt tool to wire DAC and board graphically and to create new boards and DACs
+  ([tools/pinplanner](tools/pinplanner/)). menuconfig has a new entry "Custom ... directory" for board and DAC.
+
 ## Changes in v3.1
 
 * **DAC abstraction layer:** each DAC has its own folder below `dac/` (AD9744 14 bit, R2R ladder 8 bit and 10 bit,
@@ -249,12 +257,8 @@ Own board designs are collected per DAC in `dac/<name>/hardware/` (no design fil
 * **Bug fix:** in two-core DUC mode the firmware could hang in an endless loop after an underrun or a data pause.
 * **USB:** the control command `ip` reports whether a USB host is active, and mDNS announces itself on USB again
   when the host comes back.
-* **Pin assignment:** data lines moved off GPIO45 (SD card supply) and GPIO54 (ESP32-C6 reset): NANO `SD3` 45 -> 26
-  and `SD6` 54 -> 27, both WIFI6 boards `SD15` 45 -> 46. **Existing wiring on these boards has to be changed.**
 * **Configuration:** `sdkconfig.defaults` replaces the committed `sdkconfig`. When updating an existing clone, delete
   the old `sdkconfig` before building, then select board and DAC again.
-* **Pin planner:** Qt tool to wire DAC and board graphically and to create new boards and DACs
-  ([tools/pinplanner](tools/pinplanner/)). menuconfig has a new entry "Custom ... directory" for board and DAC.
 * **TCP:** receive window 16384 and receive mailbox 16. With 65535 / 64, raw HF samples arrived choppy.
 
 ## Changes December 2026 (ESP32-P4 rev 3.1, Waveshare ESP32-P4-Module-DEV-KIT, 14-bit AD9744)
