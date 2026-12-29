@@ -225,6 +225,8 @@ To change the wiring without editing headers, use the Qt tool [tools/pinplanner]
 DAC, lets you wire them by drag and drop, checks the pins and generates the files for the build
 (`projects/<name>/`).
 
+![pinplaner](/www/pinplaner.png)
+
 ## DAC hardware design
 
 For many users it may be a challenge to design and manufacture an own HAT board carrying the DAC and other optional components. Luckily there are already ready-made breakout boards available for 
