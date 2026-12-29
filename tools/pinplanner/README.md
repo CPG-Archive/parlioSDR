@@ -1,5 +1,7 @@
 # parlioSDR pin planner
 
+![pinplaner](/www/pinplaner.png)
+
 Qt tool to wire a DAC to a board. It reads the boards and DACs of this repository, lets you change the wiring
 graphically or in a table, checks it, and generates the files needed to build the firmware.
 
