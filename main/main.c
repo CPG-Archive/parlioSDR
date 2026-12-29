@@ -1,12 +1,9 @@
-//Konfiguration Waveshare ESP32_P4_MODULE_DEV_KIT
-#include "esp32_p4_module_dev_kit.h"
-// #include "esp32_p4_nano.h"
-// #include "esp32_p4_wifi6_poe_ethernet.h"
-// #include "esp32_p4_wifi6_dev_kit.h"
-// #include "esp32_p4_eth.h"
+// Board-Auswahl: idf.py menuconfig -> "parlioSDR Board" (Ordner boards/)
+#include "board.h"
 
-// DAC-Aufloesung, Zahlenformat und Taktflanke: idf.py menuconfig -> "parlioSDR DAC"
-#include "dac_config.h"
+// DAC-Auswahl: idf.py menuconfig -> "parlioSDR DAC" (Ordner dac/)
+#include "dac.h"
+#include "dac_out.h"
 
 
 
@@ -39,9 +36,8 @@
 #include "esp_eth_phy_ip101.h" 
 
 // Hardware Treiber
-#include "driver/parlio_tx.h"
 #include "driver/gpio.h"
-#include "esp_ldo_regulator.h"   // LDO-Kanal 4 = I/O-Spannung fuer GPIO39..GPIO48
+#include "esp_ldo_regulator.h"   // I/O-Spannung der GPIOs (siehe board.h)
 #include "lwip/sockets.h"
 
 // Software-DUC (Erweiterung, siehe duc.h): Ersatz des FPGA im I/Q-Betrieb
@@ -59,7 +55,6 @@
 
 uint8_t *buffer_a = NULL;             
 SemaphoreHandle_t config_mutex;
-parlio_tx_unit_handle_t tx_unit = NULL;
 size_t write_ptr = 0;
 
 // Globale Variablen für den aktuellen Status
@@ -167,7 +162,7 @@ void init_ethernet(void) {
     esp_eth_mac_t *mac = esp_eth_mac_new_esp32(&esp32_emac_config, &mac_config);
 
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
-    phy_config.phy_addr = 1;
+    phy_config.phy_addr = BOARD_ETH_PHY_ADDR;
     phy_config.reset_gpio_num = PHY_RESET_NUM; 
     
     esp_eth_phy_t *phy = esp_eth_phy_new_ip101(&phy_config);
@@ -197,43 +192,8 @@ void init_ethernet(void) {
 //   2. sonst XTAL (40 MHz): Teiler bis 255 -> Raten ab ca. 0.157 MSPS
 // Die Bus-Raten des COHI-Players im I/Q-Modus (2 x Samplerate): 0.5 / 1.0 / 2.5 MSPS
 // teilen 40 MHz ganzzahlig (Teiler 80 / 40 / 16).
-#define PARLIO_PLL_HZ    160000000u
-#define PARLIO_XTAL_HZ    40000000u
-#define PARLIO_MAX_DIV   255.0     // Hardware-Grenze 256, ein Schritt Reserve
-#define PARLIO_MAX_MSPS   40.0     // maximaler IO-Takt
-
-typedef struct {
-    parlio_clock_source_t src;
-    const char *name;
-    double div;
-} parlio_clk_plan_t;
-
 static uint32_t parlio_msps_to_hz(float msps) {
     return (uint32_t)((double)msps * 1000000.0 + 0.5);
-}
-
-// Kleinste moegliche Rate in MSPS (XTAL, maximaler Teiler)
-static double parlio_min_msps(void) {
-    return (double)PARLIO_XTAL_HZ / PARLIO_MAX_DIV / 1000000.0;
-}
-
-// Waehlt Taktquelle und berechnet den Teiler; false = Rate nicht erzeugbar.
-static bool parlio_plan_clock(uint32_t freq_hz, parlio_clk_plan_t *plan) {
-    if (freq_hz == 0 || freq_hz > (uint32_t)(PARLIO_MAX_MSPS * 1000000.0)) return false;
-
-    double div_pll  = (double)PARLIO_PLL_HZ  / (double)freq_hz;
-    double div_xtal = (double)PARLIO_XTAL_HZ / (double)freq_hz;
-    parlio_clk_plan_t p;
-
-    if (div_pll >= 1.0 && div_pll <= PARLIO_MAX_DIV) {
-        p.src = PARLIO_CLK_SRC_PLL_F160M; p.name = "PLL_F160M"; p.div = div_pll;
-    } else if (div_xtal >= 1.0 && div_xtal <= PARLIO_MAX_DIV) {
-        p.src = PARLIO_CLK_SRC_XTAL;      p.name = "XTAL";      p.div = div_xtal;
-    } else {
-        return false;
-    }
-    if (plan) *plan = p;
-    return true;
 }
 
 // Letzte Einstellung, mit der die Hardware nachweislich lief (Rueckfall bei Fehlern)
@@ -245,67 +205,22 @@ static int   last_good_width = 0;
 // angefasst wird, laeuft die bisherige Einstellung unveraendert weiter.
 // Aufruf nur mit gehaltenem config_mutex.
 static esp_err_t parlio_apply(float msps, int width) {
-    // Umrechnung von Mega-Samples in Hertz und Wahl der Taktquelle - VOR dem Abbau
+    // Umrechnung von Mega-Samples in Hertz und Pruefung der Rate - VOR dem Abbau
     uint32_t freq_hz = parlio_msps_to_hz(msps);
-    parlio_clk_plan_t plan;
-    if (!parlio_plan_clock(freq_hz, &plan)) {
+    if (!dac_out_plan_clock(freq_hz, NULL)) {
         ESP_LOGE(TAG, "Rate %.3f MSPS nicht erzeugbar (erlaubt: %.3f ... %.1f MSPS)",
-                 msps, parlio_min_msps(), PARLIO_MAX_MSPS);
+                 msps, dac_out_min_hz() / 1e6, dac_out_max_hz() / 1e6);
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (tx_unit != NULL) {
-        parlio_tx_unit_disable(tx_unit);
-        parlio_del_tx_unit(tx_unit);
-        tx_unit = NULL; // Wichtig, nach Loeschung nullen!
-    }
-
-    // Dynamische Konfiguration (ohne #ifdef)
-    parlio_tx_unit_config_t unit_config = {
-        .clk_src = plan.src,
-        .data_width = (uint32_t)width,
-        .clk_out_gpio_num = DAC_CLK_PIN,
-        .clk_in_gpio_num = ADC_CLK_PIN,
-        .valid_gpio_num = -1,
-        .output_clk_freq_hz = freq_hz,
-        .sample_edge = PARLIOSDR_DAC_SAMPLE_EDGE,   // siehe dac_config.h
-        .trans_queue_depth = 2,
-        .max_transfer_size = BUFFER_SIZE,
-    };
-
-    // Pins dynamisch je nach gewaehlter Breite zuweisen
-    if (width == 16) {
-        int pins_16[] = {SD0, SD1, SD2, SD3, SD4, SD5, SD6, SD7, SD8, SD9, SD10, SD11, SD12, SD13, SD14, SD15};
-        for(int i=0; i<16; i++) unit_config.data_gpio_nums[i] = pins_16[i];
-    } else {
-        // Fallback: 8 Bit
-        int pins_8[] = {SD0, SD1, SD2, SD3, SD4, SD5, SD6, SD7};
-        for(int i=0; i<8; i++) unit_config.data_gpio_nums[i] = pins_8[i];
-    }
-
-    esp_err_t err = parlio_new_tx_unit(&unit_config, &tx_unit);
-    if (err != ESP_OK) { tx_unit = NULL; return err; }
-
-    err = parlio_tx_unit_enable(tx_unit);
-    if (err != ESP_OK) { parlio_del_tx_unit(tx_unit); tx_unit = NULL; return err; }
+    const int bus = width == 16 ? 16 : 8;            // Fallback: 8 Bit
+    esp_err_t err = dac_out_open(DAC_OUT_RAW, freq_hz, bus, bus, BUFFER_SIZE);
+    if (err != ESP_OK) return err;
 
     // Starte permanenten Hardware-Loop
-    parlio_transmit_config_t transmit_config = {
-        .flags.loop_transmission = 1,
-    };
-
-    // Buffergroesse bleibt in Bits = BUFFER_SIZE * 8
-    err = parlio_tx_unit_transmit(tx_unit, buffer_a, (size_t)BUFFER_SIZE * 8, &transmit_config);
-    if (err != ESP_OK) {
-        parlio_tx_unit_disable(tx_unit);
-        parlio_del_tx_unit(tx_unit);
-        tx_unit = NULL;
-        return err;
-    }
-
-    ESP_LOGI(TAG, "Hardware Loop neugestartet: %d Bit, %.2f MSPS (Takt: %s, Teiler %.2f)",
-             width, msps, plan.name, plan.div);
-    return ESP_OK;
+    err = dac_out_start(DAC_OUT_RAW, buffer_a, BUFFER_SIZE, 0);
+    if (err != ESP_OK) dac_out_close(DAC_OUT_RAW);
+    return err;
 }
 
 void update_parlio_settings(float msps, int width) {
@@ -324,7 +239,7 @@ void update_parlio_settings(float msps, int width) {
         // Soll-Werte wieder an den tatsaechlichen Zustand angleichen
         current_rate = last_good_rate;
         current_width = last_good_width;
-        if (tx_unit == NULL) {
+        if (!dac_out_is_open(DAC_OUT_RAW)) {
             // Die laufende Einheit war schon abgebaut -> letzte funktionierende Einstellung wiederherstellen
             ESP_ERROR_CHECK(parlio_apply(last_good_rate, last_good_width));
         }
@@ -366,7 +281,7 @@ static volatile sdr_mode_t g_mode = PARLIOSDR_DEFAULT_MODE;
 // (Dienst _http._tcp, Name rp-...) das Board nicht als STEMlab behandelt:
 //   Hostname  parliosdr-XXXXXX.local
 //   Dienst    parliosdr-XXXXXX._parliosdr._tcp.local, Port 5000 (Steuerport)
-//   TXT       data=1234 ctrl=5000 mode=duc|raw bits=<DAC-Bits>
+//   TXT       data=1234 ctrl=5000 mode=duc|raw bits=<DAC-Bits> dac=<Name>
 #define MDNS_SERVICE "_parliosdr"
 #define MDNS_PROTO   "_tcp"
 
@@ -376,7 +291,7 @@ static void mdns_start(void) {
     mdns_hostname_set(s_hostname);
     mdns_instance_name_set(s_hostname);
     char bits[4];
-    snprintf(bits, sizeof(bits), "%d", PARLIOSDR_DAC_BITS);
+    snprintf(bits, sizeof(bits), "%d", dac.bits);
     char data[8], ctrl[8];
     snprintf(data, sizeof(data), "%d", DATA_PORT);
     snprintf(ctrl, sizeof(ctrl), "%d", CTRL_PORT);
@@ -385,6 +300,7 @@ static void mdns_start(void) {
         { "ctrl", ctrl },
         { "mode", g_mode == SDR_MODE_DUC ? "duc" : "raw" },
         { "bits", bits },
+        { "dac",  dac.name },
     };
     err = mdns_service_add(s_hostname, MDNS_SERVICE, MDNS_PROTO, CTRL_PORT, txt, sizeof(txt) / sizeof(txt[0]));
     if (err != ESP_OK) { ESP_LOGE(TAG, "mdns_service_add: %s", esp_err_to_name(err)); return; }
@@ -431,11 +347,7 @@ static void kick_data_client(void) {
 // mit update_parlio_settings() exakt die vorherige Einstellung wiederherstellt.
 static void raw_output_stop(void) {
     xSemaphoreTake(config_mutex, portMAX_DELAY);
-    if (tx_unit != NULL) {
-        parlio_tx_unit_disable(tx_unit);
-        parlio_del_tx_unit(tx_unit);
-        tx_unit = NULL;
-    }
+    dac_out_close(DAC_OUT_RAW);
     xSemaphoreGive(config_mutex);
 }
 
@@ -488,8 +400,8 @@ static bool ext_command(int client, const char *cmd) {
             snprintf(reply, sizeof(reply), "ok (duc: Hinweis, Takt wird aus fs abgeleitet)\n");
         } else if (strncmp(cmd, "width ", 6) == 0) {
             handled = true;
-            ESP_LOGI(TAG, "DUC-Modus: 'width' des Streamers (Busbreite) ignoriert - DAC-Breite ist fest (PARLIOSDR_DAC_BITS)");
-            snprintf(reply, sizeof(reply), "ok (duc: ignoriert, DAC-Breite fest per PARLIOSDR_DAC_BITS)\n");
+            ESP_LOGI(TAG, "DUC-Modus: 'width' des Streamers (Busbreite) ignoriert - DAC-Breite ist fest (menuconfig)");
+            snprintf(reply, sizeof(reply), "ok (duc: ignoriert, DAC-Breite fest, siehe menuconfig)\n");
         }
     }
 
@@ -549,12 +461,12 @@ void control_task(void *pv) {
                 float val = atof(cmd + 5);
                 // Plausibilitaetspruefung: Die Rate muss mit PLL_F160M oder XTAL erzeugbar sein,
                 // sonst bricht der PARLIO-Treiber ab (assert im Taktteiler).
-                if (val > 0.1f && parlio_plan_clock(parlio_msps_to_hz(val), NULL)) {
+                if (val > 0.1f && dac_out_plan_clock(parlio_msps_to_hz(val), NULL)) {
                     current_rate = val;
                     changed = true;
                 } else {
                     ESP_LOGW(TAG, "rate %.3f MSPS nicht moeglich (erlaubt: %.3f ... %.1f MSPS) - ignoriert",
-                             val, parlio_min_msps(), PARLIO_MAX_MSPS);
+                             val, dac_out_min_hz() / 1e6, dac_out_max_hz() / 1e6);
                 }
             } else if (strncmp(cmd, "width ", 6) == 0) {
                 int w = atoi(cmd + 6);
@@ -648,12 +560,15 @@ void network_task(void *pv) {
 }
 
 void app_main(void) {
-    // I/O-Domaene GPIO39..GPIO48 (Waveshare: ESP_LDO_VO4) auf 3,3 V setzen. Standard sind 1,8 V,
-    // zu wenig fuer einen 3,3-V-DAC (AD9744). Muss vor der PARLIO-Initialisierung passieren.
-    // Der Handle bleibt bewusst bestehen, damit der LDO dauerhaft an bleibt.
-    static esp_ldo_channel_handle_t ldo_io4 = NULL;
-    esp_ldo_channel_config_t ldo_io4_cfg = { .chan_id = 4, .voltage_mv = 3300 };
-    ESP_ERROR_CHECK(esp_ldo_acquire_channel(&ldo_io4_cfg, &ldo_io4));
+    ESP_LOGI(TAG, "Board: %s", BOARD_NAME);
+#if BOARD_IO_LDO_CHAN >= 0
+    // I/O-Spannung laut Board-Header setzen (GPIO39..GPIO48 haben sonst 1,8 V, zu wenig fuer einen
+    // 3,3-V-DAC). Muss vor der PARLIO-Initialisierung passieren. Der Handle bleibt bewusst bestehen,
+    // damit der LDO dauerhaft an bleibt.
+    static esp_ldo_channel_handle_t ldo_io = NULL;
+    esp_ldo_channel_config_t ldo_io_cfg = { .chan_id = BOARD_IO_LDO_CHAN, .voltage_mv = BOARD_IO_LDO_MV };
+    ESP_ERROR_CHECK(esp_ldo_acquire_channel(&ldo_io_cfg, &ldo_io));
+#endif
 
     ESP_ERROR_CHECK(nvs_flash_init());
 
@@ -668,10 +583,9 @@ void app_main(void) {
     // Erweiterung: Software-DUC vorbereiten (reserviert keinen Speicher, nutzt buffer_a als Ring)
     static const int duc_pins[16] = { SD0, SD1, SD2, SD3, SD4, SD5, SD6, SD7,
                                       SD8, SD9, SD10, SD11, SD12, SD13, SD14, SD15 };
-    const duc_hw_t duc_hw = { .data_pins = duc_pins, .clk_pin = DAC_CLK_PIN,
-                              .dac_bits = PARLIOSDR_DAC_BITS, .dac_offset_binary = PARLIOSDR_DAC_OFFSET_BINARY,
-                              .latch_rising = PARLIOSDR_DAC_SAMPLE_EDGE == PARLIO_SAMPLE_EDGE_POS,
-                              .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
+    ESP_ERROR_CHECK(dac_out_init(duc_pins, DAC_CLK_PIN, ADC_CLK_PIN));
+    ESP_LOGI(TAG, "DAC: %s, %d Bit", dac.name, dac.bits);
+    const duc_hw_t duc_hw = { .dac = &dac, .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
     ESP_ERROR_CHECK(duc_init(&duc_hw));
 
     // 2. Ethernet & Parlio initialisieren

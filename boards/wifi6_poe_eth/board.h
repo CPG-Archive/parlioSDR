@@ -44,4 +44,12 @@
 #define REF_CLK_NUM 50
 #define PHY_RESET_NUM 51
 
+// Board-Eigenschaften
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-POE-ETH"
+// I/O-Spannung GPIO39..GPIO48: LDO-Kanal und Spannung (BOARD_IO_LDO_CHAN -1 = nichts einstellen)
+#define BOARD_IO_LDO_CHAN 4
+#define BOARD_IO_LDO_MV   3300
+// Adresse des Ethernet-PHY (IP101)
+#define BOARD_ETH_PHY_ADDR 1
+
 #endif

@@ -44,7 +44,7 @@
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
-#include "driver/parlio_tx.h"
+#include "dac_out.h"
 #include "lwip/sockets.h"
 
 static const char *TAG = "PARLIOSDR-DUC";
@@ -71,11 +71,6 @@ static const char *TAG = "PARLIOSDR-DUC";
 #define DUC_AUTO_2CORE_PCT 50.0f
 #endif
 
-/* Teilerlimit des PARLIO-Taktteilers (siehe Kommentar zur Taktauswahl in main.c) */
-#define PARLIO_PLL_HZ   160000000u
-#define PARLIO_XTAL_HZ   40000000u
-#define PARLIO_MAX_DIV   255.0
-
 _Static_assert(RAW_SAMPLES <= 2 * SDR_BLOCK_MAX, "Block darf nur wenige DSP-Teilbloecke ergeben");
 
 /* ---- Typen --------------------------------------------------------------- */
@@ -97,7 +92,6 @@ typedef struct {
 } duc_set_t;
 
 typedef struct {
-    parlio_tx_unit_handle_t unit;
     uint8_t  *ring;
     size_t    ring_bytes;
     uint64_t  ring_samples;
@@ -156,17 +150,6 @@ static struct {
 
 static inline bool stopping(void) { return s_stop || !s_enabled; }
 
-/* ---- Taktauswahl ---------------------------------------------------------- */
-/* Wie in main.c: PLL_F160M, solange der Teiler <= 255 ist, sonst XTAL (40 MHz). */
-static bool pick_clock(uint32_t fs_out, parlio_clock_source_t *src, const char **name, double *div)
-{
-    if (fs_out == 0) return false;
-    double dp = (double)PARLIO_PLL_HZ / fs_out, dx = (double)PARLIO_XTAL_HZ / fs_out;
-    if (dp >= 1.0 && dp <= PARLIO_MAX_DIV)      { *src = PARLIO_CLK_SRC_PLL_F160M; *name = "PLL_F160M"; *div = dp; return true; }
-    if (dx >= 1.0 && dx <= PARLIO_MAX_DIV)      { *src = PARLIO_CLK_SRC_XTAL;      *name = "XTAL";      *div = dx; return true; }
-    return false;
-}
-
 /* ---- Ring / PARLIO -------------------------------------------------------- */
 static inline int64_t played_now(void)
 {
@@ -202,19 +185,14 @@ static void ring_silence(uint64_t first, uint64_t n)
 
 static void out_close(void)
 {
-    if (o.unit) {
-        parlio_tx_unit_disable(o.unit);
-        parlio_del_tx_unit(o.unit);
-        o.unit = NULL;
-    }
+    dac_out_close(DAC_OUT_DUC);
     o.dma_started = false;
 }
 
 static esp_err_t out_open(const sdr_plan_t *pl, int bits, bool offset_binary)
 {
-    parlio_clock_source_t src; const char *cname; double div;
-    if (!pick_clock(pl->fs_out, &src, &cname, &div)) {
-        ESP_LOGE(TAG, "PARLIO-Takt %.3f MHz nicht erzeugbar (Teiler > %.0f)", pl->fs_out / 1e6, PARLIO_MAX_DIV);
+    if (!dac_out_plan_clock(pl->fs_out, NULL)) {
+        ESP_LOGE(TAG, "PARLIO-Takt %.3f MHz nicht erzeugbar (erlaubt bis %.1f MHz)", pl->fs_out / 1e6, dac_out_max_hz() / 1e6);
         return ESP_ERR_INVALID_ARG;
     }
     out_close();
@@ -244,25 +222,10 @@ static esp_err_t out_open(const sdr_plan_t *pl, int bits, bool offset_binary)
 
     ring_silence(0, o.ring_samples);
 
-    parlio_tx_unit_config_t cfg = {
-        .clk_src = src,
-        .data_width = (uint32_t)o.width,
-        .clk_in_gpio_num = -1,
-        .clk_out_gpio_num = s_hw.clk_pin,
-        .valid_gpio_num = -1,
-        .output_clk_freq_hz = pl->fs_out,
-        .sample_edge = s_hw.latch_rising ? PARLIO_SAMPLE_EDGE_POS : PARLIO_SAMPLE_EDGE_NEG,
-        .trans_queue_depth = 2,
-        .max_transfer_size = o.ring_bytes,
-    };
-    for (int i = 0; i < 16; i++) cfg.data_gpio_nums[i] = (i < bits) ? s_hw.data_pins[i] : -1;   /* nur SD0..SD(n-1): ein 10-Bit-DAC belegt nur SD0..SD9, die Pins darueber bleiben frei */
-
-    esp_err_t e = parlio_new_tx_unit(&cfg, &o.unit);
-    if (e != ESP_OK) { ESP_LOGE(TAG, "parlio_new_tx_unit: %s", esp_err_to_name(e)); o.unit = NULL; return e; }
-    e = parlio_tx_unit_enable(o.unit);
-    if (e != ESP_OK) { ESP_LOGE(TAG, "parlio enable: %s", esp_err_to_name(e)); out_close(); return e; }
-    ESP_LOGI(TAG, "PARLIO: %d Bit, %.3f MSPS (Takt: %s, Teiler %.2f), Ring %u KiB",
-             bits, pl->fs_out / 1e6, cname, div, (unsigned)(o.ring_bytes / 1024));
+    /* nur SD0..SD(n-1): ein 10-Bit-DAC belegt nur SD0..SD9, die Pins darueber bleiben frei */
+    esp_err_t e = dac_out_open(DAC_OUT_DUC, pl->fs_out, o.width, bits, o.ring_bytes);
+    if (e != ESP_OK) return e;
+    ESP_LOGI(TAG, "DUC-Ausgang: %d Bit, Ring %u KiB", bits, (unsigned)(o.ring_bytes / 1024));
     if (bits != 8 && bits != 16)
         ESP_LOGI(TAG, "%d-Bit-DAC rechtsbuendig an D0..D%d (16-Bit-Bus, wie im COHIRADIAStreamer)", bits, bits - 1);
     return ESP_OK;
@@ -270,11 +233,9 @@ static esp_err_t out_open(const sdr_plan_t *pl, int bits, bool offset_binary)
 
 static esp_err_t out_start_dma(void)
 {
-    if (o.dma_started || !o.unit) return ESP_OK;
-    parlio_transmit_config_t tc = { .idle_value = o.silence };
-    tc.flags.loop_transmission = 1;
+    if (o.dma_started || !dac_out_is_open(DAC_OUT_DUC)) return ESP_OK;
     o.t0_us = esp_timer_get_time();
-    esp_err_t e = parlio_tx_unit_transmit(o.unit, o.ring, o.ring_bytes * 8, &tc);
+    esp_err_t e = dac_out_start(DAC_OUT_DUC, o.ring, o.ring_bytes, o.silence);
     if (e != ESP_OK) { ESP_LOGE(TAG, "parlio transmit: %s", esp_err_to_name(e)); return e; }
     o.dma_started = true;
     return ESP_OK;
@@ -414,13 +375,13 @@ static bool apply_cfg(dctx_t *c, uint32_t fs, double shift)
     }
     const int bits = S.cfg.width;
     const bool first = c->first_cfg;
-    const bool need_open = first || !o.unit || o.fs_out != pl.fs_out || o.bits != bits;
+    const bool need_open = first || !dac_out_is_open(DAC_OUT_DUC) || o.fs_out != pl.fs_out || o.bits != bits;
     c->first_cfg = false;
 
     if (need_open) {
         /* Beim Sitzungsbeginn laeuft nur Stille aus der Vorsitzung: kein Ausspielen noetig.
          * Bei Ratenwechsel mitten im Strom erst den Rest des alten Signals ausspielen. */
-        if (!first && o.unit && o.dma_started) drain_and_wait();
+        if (!first && dac_out_is_open(DAC_OUT_DUC) && o.dma_started) drain_and_wait();
         if (stopping()) return false;
         if (out_open(&pl, bits, S.cfg.offset) != ESP_OK) { s_stop = true; return false; }
     }
@@ -625,7 +586,7 @@ static void dsp_task(void *arg)
     }
 
     /* Ende: normal (Client getrennt) -> Rest ausspielen, danach Stille; Abbruch -> sofort Stille */
-    if (o.unit) {
+    if (dac_out_is_open(DAC_OUT_DUC)) {
         if (natural_end && !stopping()) {
             if (!o.dma_started) out_start_dma();
             int64_t lead = (int64_t)o.s_wr - played_now();
@@ -797,12 +758,12 @@ done:
 /* ---- API ------------------------------------------------------------------- */
 esp_err_t duc_init(const duc_hw_t *hw)
 {
-    if (!hw || !hw->data_pins || !hw->ring_mem || hw->ring_mem_bytes < RING_MIN_BYTES) return ESP_ERR_INVALID_ARG;
-    if (hw->dac_bits != 8 && hw->dac_bits != 10 && hw->dac_bits != 12 && hw->dac_bits != 14 && hw->dac_bits != 16)
-        return ESP_ERR_INVALID_ARG;
+    if (!hw || !hw->dac || !hw->ring_mem || hw->ring_mem_bytes < RING_MIN_BYTES) return ESP_ERR_INVALID_ARG;
+    const int bits = hw->dac->bits;
+    if (bits != 8 && bits != 10 && bits != 12 && bits != 14 && bits != 16) return ESP_ERR_INVALID_ARG;
     s_hw = *hw;
-    s_set.width = hw->dac_bits;                /* fest: nur der Kompilierwert, keine Umschaltung zur Laufzeit */
-    s_set.offset = hw->dac_offset_binary;
+    s_set.width = bits;                        /* fest: nur der DAC-Wert, keine Umschaltung zur Laufzeit */
+    s_set.offset = hw->dac->offset_binary;
     sdr_dsp_global_init();          /* LUT + Filterkoeffizienten (ca. 20 KB, einmalig) */
     s_inited = true;
     return ESP_OK;
@@ -839,9 +800,9 @@ static void status_text(char *reply, size_t n)
     portENTER_CRITICAL(&s_mux);
     st = s_st; set = s_set; hint = s_bus_hint_msps;
     portEXIT_CRITICAL(&s_mux);
-    int w = snprintf(reply, n, "duc: %s, Sitzung %s | Einstellungen: DAC %d Bit (fest), %s, %s %.2f, cores %s, maxrate %.1f MHz, rate-hint %.1f MSPS\n",
+    int w = snprintf(reply, n, "duc: %s, Sitzung %s | Einstellungen: DAC %s %d Bit (fest), %s, %s %.2f, cores %s, maxrate %.1f MHz, rate-hint %.1f MSPS\n",
                      s_enabled ? "aktiv" : "aus", s_active ? "laeuft" : "keine",
-                     set.width, set.offset ? "offset-binary" : "signed", set.agc ? "AGC" : "gain", set.gain,
+                     s_hw.dac->name, set.width, set.offset ? "offset-binary" : "signed", set.agc ? "AGC" : "gain", set.gain,
                      set.cores == 0 ? "auto" : set.cores == 1 ? "1" : "2", set.maxrate / 1e6, hint);
     if (w > 0 && (size_t)w < n && s_active && st.configured)
         snprintf(reply + w, n - (size_t)w,
@@ -865,7 +826,7 @@ void duc_command(const char *line, char *reply, size_t n)
     if (!t1 || strcmp(t1, "status") == 0) {
         status_text(reply, n);
     } else if (strcmp(t1, "bits") == 0 || strcmp(t1, "width") == 0) {
-        snprintf(reply, n, "DAC-Breite ist fest: %d Bit (PARLIOSDR_DAC_BITS beim Kompilieren)\n", s_set.width);
+        snprintf(reply, n, "DAC-Breite ist fest: %d Bit (menuconfig beim Kompilieren)\n", s_set.width);
     } else if (strcmp(t1, "offset") == 0 && t2 && (strcmp(t2, "on") == 0 || strcmp(t2, "off") == 0)) {
         s_set.offset = strcmp(t2, "on") == 0;
         snprintf(reply, n, "%s", ok);

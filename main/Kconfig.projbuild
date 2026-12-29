@@ -1,11 +1,47 @@
+menu "parlioSDR Board"
+
+    choice PARLIOSDR_BOARD
+        prompt "Board"
+        default PARLIOSDR_BOARD_MODULE_DEV_KIT
+        help
+            Selects the folder below boards/ (pin assignment, I/O voltage, PHY address).
+
+        config PARLIOSDR_BOARD_MODULE_DEV_KIT
+            bool "Waveshare ESP32-P4-Module-DEV-KIT"
+        config PARLIOSDR_BOARD_NANO
+            bool "Waveshare ESP32-P4-NANO"
+        config PARLIOSDR_BOARD_WIFI6_DEV_KIT
+            bool "Waveshare ESP32-P4-WIFI6-DEV-KIT"
+        config PARLIOSDR_BOARD_WIFI6_POE_ETH
+            bool "Waveshare ESP32-P4-WIFI6-POE-ETH"
+        config PARLIOSDR_BOARD_ETH
+            bool "Waveshare ESP32-P4-ETH"
+    endchoice
+
+endmenu
+
 menu "parlioSDR DAC"
 
-    choice PARLIOSDR_DAC_RESOLUTION
-        prompt "DAC resolution (software DUC)"
-        default PARLIOSDR_DAC_14BIT
+    choice PARLIOSDR_DAC_TYPE
+        prompt "DAC"
+        default PARLIOSDR_DAC_AD9744
         help
-            Wired right-aligned to SD0..SD(n-1). Only used by the software DUC;
-            raw mode takes the bus width from the "width" command.
+            Selects the folder below dac/. All DACs are wired right-aligned to SD0..SD(n-1).
+
+        config PARLIOSDR_DAC_AD9744
+            bool "AD9744, 14 bit"
+        config PARLIOSDR_DAC_R2R8
+            bool "R2R ladder, 8 bit"
+        config PARLIOSDR_DAC_R2R10
+            bool "R2R ladder, 10 bit"
+        config PARLIOSDR_DAC_GENERIC
+            bool "Other parallel DAC (set the properties below)"
+    endchoice
+
+    choice PARLIOSDR_DAC_RESOLUTION
+        prompt "DAC resolution"
+        depends on PARLIOSDR_DAC_GENERIC
+        default PARLIOSDR_DAC_14BIT
 
         config PARLIOSDR_DAC_8BIT
             bool "8 bit"
@@ -21,6 +57,7 @@ menu "parlioSDR DAC"
 
     config PARLIOSDR_DAC_BITS
         int
+        depends on PARLIOSDR_DAC_GENERIC
         default 8 if PARLIOSDR_DAC_8BIT
         default 10 if PARLIOSDR_DAC_10BIT
         default 12 if PARLIOSDR_DAC_12BIT
@@ -28,13 +65,15 @@ menu "parlioSDR DAC"
         default 16 if PARLIOSDR_DAC_16BIT
 
     config PARLIOSDR_DAC_OFFSET_BINARY
-        bool "DAC expects offset binary (R2R ladder, AD9744)"
+        bool "DAC expects offset binary"
+        depends on PARLIOSDR_DAC_GENERIC
         default y
         help
             Off = two's complement. Start value of "duc offset".
 
     config PARLIOSDR_DAC_LATCH_RISING
         bool "DAC latches on the rising clock edge (data change on the falling edge)"
+        depends on PARLIOSDR_DAC_GENERIC
         default y
         help
             Used in raw and DUC mode. Switch off if an inverting driver sits in the clock
