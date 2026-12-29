@@ -9,10 +9,10 @@
 #define SD0 6
 #define SD1 53
 #define SD2 48
-#define SD3 32
+#define SD3 26   // war 45: GPIO45 schaltet die SD-Karten-Versorgung
 #define SD4 46
 #define SD5 47
-#define SD6 21
+#define SD6 27   // war 54: GPIO54 ist die Reset-Leitung des ESP32-C6
 #define SD7 2
 
 #define SD8 3
@@ -22,7 +22,7 @@
 #define SD12 4
 #define SD13 5
 #define SD14 20
-#define SD15 54 // C6 RST to Bit16
+#define SD15 21
 
 /* Steuer-Signale: (Taktet die Daten in den DAC, wenn benötigt) */
 #define DAC_CLK_PIN 23
