@@ -12,7 +12,7 @@
 #define SD3 32
 #define SD4 46
 #define SD5 47
-#define SD6 54
+#define SD6 21
 #define SD7 2
 
 #define SD8 3
@@ -22,7 +22,7 @@
 #define SD12 4
 #define SD13 5
 #define SD14 20
-#define SD15 21
+#define SD15 54 // C6 RST to Bit16
 
 /* Steuer-Signale: (Taktet die Daten in den DAC, wenn benötigt) */
 #define DAC_CLK_PIN 23
