@@ -18,7 +18,16 @@ https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peri
 This interface is very well suited for price-sensitive experiments (rx and tx) in the field of software-defined radio.
 The project shown here is a feasibility study on how to send such baseband or RF data from an application like GNU Radio or Cohiradia to an ESP32-P4 via Ethernet.
 
-Although Espressif's new microcontrollers (S31 ...) are Gigabit-capable and can therefore be a good alternative to the smisdr (Raspberry 4 / https://github.com/radiolab81/smisdr), the existing P4 dev-boards are not making use of this yet, so the bandwidth is still somewhat limited, but it is sufficient for projects such as AMWaveSynth (https://github.com/radiolab81/AMWaveSynth) or Cohiradia (https://github.com/radiolab81/COHIRADIAStreamer). 
+Although Espressif's new microcontrollers (S31 ...) are Gigabit-capable and can therefore be a good alternative to the smisdr (Raspberry 4 / https://github.com/radiolab81/smisdr), the existing P4 dev-boards are not making use of this yet, so the bandwidth is still somewhat limited, but it is sufficient for projects such as:
+
+
+**COHI-Player-Universal** (https://github.com/CPG-Archive/COHI-Player-Universal)
+
+**COHIWizard** (https://github.com/hermy-sf/COHIWizard/tree/cohiwizard_v2.3)
+
+**Cohiradia** (https://github.com/radiolab81/COHIRADIAStreamer) 
+
+**AMWaveSynth** (https://github.com/radiolab81/AMWaveSynth) 
 
 As an alternative to Ethernet, the USB 2.0 high-speed port can be used (USB-NCM, see [Network](#network-lan-link-local-mdns-and-usb-december-2026)), which raises the throughput. For further work on USB see also https://github.com/radiolab81/parlioSDRUSB
 
