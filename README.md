@@ -141,7 +141,7 @@ See [Software DUC mode](#software-duc-mode-iq-in-mixed-rf-out---instead-of-an-fp
 
 The DSP core (`sdr_dsp.c`) and the rate planner (`sdr_plan.c`) come from the
 [COHI-Player-ESP32](https://github.com/radiolab81/COHI-Player-ESP32) (player from SD card). The DSP core has been
-extended here since (see [Changes December 2026](#changes-december-2026-esp32-p4-rev-31-waveshare-esp32-p4-module-dev-kit-14-bit-ad9744)).
+extended here, see [Changes December 2026](#changes-december-2026-esp32-p4-rev-31-waveshare-esp32-p4-module-dev-kit-14-bit-ad9744).
 
 ```
 echo -n "mode duc" | nc -w 1 192.168.1.71 5000      # switch to the software DUC
