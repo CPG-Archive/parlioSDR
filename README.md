@@ -195,7 +195,7 @@ Ring handling is the same as in the player: the write pointer is kept ~60..100 m
 (`duc status`) and never replay old data. If the client stays connected but stops sending, the DUC keeps writing silence
 ahead of the DMA; when the client disconnects, the rest is played out and then the whole ring is cleared.
 
-Building: nothing to configure; `main/CMakeLists.txt` compiles `sdr_dsp.c` with `-O3` (the project default is `-Os`).
+Building: nothing to configure; `main/CMakeLists.txt` compiles `sdr_dsp.c` with `-O3` (the esp32 project default is `-Os`).
 To boot straight into the DUC, set the default of `PARLIOSDR_DEFAULT_MODE` in `main/main.c` to `SDR_MODE_DUC`. Notes:
 
 * `sdkconfig.defaults` holds all settings that differ from the ESP-IDF defaults (ESP32-P4 rev >= 3.01 at 400 MHz,
