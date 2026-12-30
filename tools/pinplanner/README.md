@@ -26,7 +26,7 @@ uv python install 3.11
 uv venv --python 3.11 .venv311
 source .venv311/bin/activate
 uv pip install PySide6==6.5.3
-python pinplanner.py
+python tools/pinplanner/pinplanner.py
 ```
 Even in this non-ESP-IDF environment, you must use the build instructions from the status field to compile your project into firmware.
 
