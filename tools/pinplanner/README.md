@@ -14,6 +14,8 @@ Python 3.9 or newer. To use the **Build** button, start the tool from an ESP-IDF
 Python environment, so run the two commands above inside it (`python -m pip install PySide6`). Without the button
 the tool works with any Python; copy the build command from the status bar.
 
+![pinplaner_build_manual](/www/pinplaner_build_manual.png)
+
 ## Use
 1. Choose board and DAC, give the project a name (`a-z`, `0-9`, `_`).
 2. Drag from a DAC pin to a GPIO (or the other way round), or choose the GPIO in the table. A GPIO that is already
