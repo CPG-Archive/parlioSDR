@@ -76,7 +76,7 @@ class Canvas(QGraphicsView):
                     x = -12 if col == 0 else 12
                     label = p["label"]
                     gpio = int(label[4:]) if label.startswith("GPIO") and label[4:].isdigit() else None
-                    color = {"GND": "#303030", "5V": "#e57373", "3V3": "#ffb74d"}.get(label, "#d0d0d0")
+                    color = {"GND": "#303030", "5V": "#e57373", "VBUS": "#e57373", "VSYS": "#e57373", "3V3": "#ffb74d"}.get(label, "#d0d0d0")
                     tip = f"pin {p['pin']}: {label}"
                     if gpio is not None:
                         sig = used.get(gpio)

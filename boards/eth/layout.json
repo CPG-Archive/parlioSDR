@@ -1,34 +1,37 @@
 {
- "source": "schematic PDF of the board (header symbol, not the physical board outline)",
+ "source": "Waveshare pinout drawing (top view, USB-C at the top)",
  "headers": [
   {
-   "name": "P1 (PICO 2x20)",
+   "name": "P1 (PICO 2x20), USB-C at the top",
    "rows": [
-    [{"pin": 20, "label": "USB1P1_P"}, {"pin": 40, "label": "5V"}],
-    [{"pin": 19, "label": "USB1P1_N"}, {"pin": 39, "label": "5V"}],
-    [{"pin": 18, "label": "GND"}, {"pin": 38, "label": "GND"}],
-    [{"pin": 17, "label": "SDA"}, {"pin": 37, "label": "3V3_EN"}],
-    [{"pin": 16, "label": "SCL"}, {"pin": 36, "label": "3V3"}],
-    [{"pin": 15, "label": "GPIO2"}, {"pin": 35, "label": "GPIO20"}],
-    [{"pin": 14, "label": "GPIO3"}, {"pin": 34, "label": "GPIO21"}],
-    [{"pin": 13, "label": "GND"}, {"pin": 33, "label": "GND"}],
-    [{"pin": 12, "label": "GPIO4"}, {"pin": 32, "label": "GPIO22"}],
-    [{"pin": 11, "label": "GPIO5"}, {"pin": 31, "label": "GPIO23"}],
-    [{"pin": 10, "label": "GPIO6"}, {"pin": 30, "label": "EN"}],
-    [{"pin": 9, "label": "GPIO14"}, {"pin": 29, "label": "GPIO26"}],
-    [{"pin": 8, "label": "GND"}, {"pin": 28, "label": "GND"}],
-    [{"pin": 7, "label": "GPIO15"}, {"pin": 27, "label": "GPIO27"}],
-    [{"pin": 6, "label": "GPIO16"}, {"pin": 26, "label": "GPIO32"}],
-    [{"pin": 5, "label": "GPIO17"}, {"pin": 25, "label": "GPIO33"}],
-    [{"pin": 4, "label": "GPIO18"}, {"pin": 24, "label": "GPIO46"}],
-    [{"pin": 3, "label": "GND"}, {"pin": 23, "label": "GND"}],
-    [{"pin": 2, "label": "GPIO19"}, {"pin": 22, "label": "GPIO47"}],
-    [{"pin": 1, "label": "GPIO54"}, {"pin": 21, "label": "GPIO48"}]
+     [{"pin": 1, "label": "GPIO54"}, {"pin": 40, "label": "VBUS"}],
+     [{"pin": 2, "label": "GPIO19"}, {"pin": 39, "label": "VSYS"}],
+     [{"pin": 3, "label": "GND"}, {"pin": 38, "label": "GND"}],
+     [{"pin": 4, "label": "GPIO18"}, {"pin": 37, "label": "EN"}],
+     [{"pin": 5, "label": "GPIO17"}, {"pin": 36, "label": "3V3"}],
+     [{"pin": 6, "label": "GPIO16"}, {"pin": 35, "label": "GPIO20"}],
+     [{"pin": 7, "label": "GPIO15"}, {"pin": 34, "label": "GPIO21"}],
+     [{"pin": 8, "label": "GND"}, {"pin": 33, "label": "GND"}],
+     [{"pin": 9, "label": "GPIO14"}, {"pin": 32, "label": "GPIO22"}],
+     [{"pin": 10, "label": "GPIO6"}, {"pin": 31, "label": "GPIO23"}],
+     [{"pin": 11, "label": "GPIO5"}, {"pin": 30, "label": "RUN"}],
+     [{"pin": 12, "label": "GPIO4"}, {"pin": 29, "label": "GPIO26"}],
+     [{"pin": 13, "label": "GND"}, {"pin": 28, "label": "GND"}],
+     [{"pin": 14, "label": "GPIO3"}, {"pin": 27, "label": "GPIO27"}],
+     [{"pin": 15, "label": "GPIO2"}, {"pin": 26, "label": "GPIO32"}],
+     [{"pin": 16, "label": "GPIO8"}, {"pin": 25, "label": "GPIO33"}],
+     [{"pin": 17, "label": "GPIO7"}, {"pin": 24, "label": "GPIO46"}],
+     [{"pin": 18, "label": "GND"}, {"pin": 23, "label": "GND"}],
+     [{"pin": 19, "label": "GPIO24"}, {"pin": 22, "label": "GPIO47"}],
+     [{"pin": 20, "label": "GPIO25"}, {"pin": 21, "label": "GPIO48"}]
    ]
   }
  ],
  "reserved": {
    "45": "switches the SD card supply (MOSFET gate, 10k to GND)"
  },
- "notes": {}
+ "notes": {
+   "7": "I2C SDA of the board",
+   "8": "I2C SCL of the board"
+ }
 }

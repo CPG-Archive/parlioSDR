@@ -48,8 +48,9 @@ give warnings or notes. The checks only know what is listed in `boards/<id>/layo
 Both can be used through a project; no change to `Kconfig` or `CMakeLists.txt` is needed.
 
 ## layout.json
-The header drawings were transcribed from the header symbols of the schematics in `datasheets/`. They show the pin
-numbers, not the physical outline of the board. Check them against your board before soldering.
+The header drawings were transcribed from the header symbols of the schematics (PDF in `boards/<id>/`). They show the pin
+numbers, not the physical outline of the board. The ESP32-P4-ETH header follows the Waveshare pinout drawing
+(top view, USB-C at the top). Check them against your board before soldering.
 
 ## Command line
 ```console

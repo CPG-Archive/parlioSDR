@@ -139,14 +139,6 @@ See [Software DUC mode](#software-duc-mode-iq-in-mixed-rf-out---instead-of-an-fp
 
 ## Software DUC mode (I/Q in, mixed RF out - instead of an FPGA)
 
-parlioSDR now has two operating modes for the data port (1234):
-
-| mode | what the ESP32 does | default |
-|---|---|---|
-| `raw` | unchanged behavior described above: the stream (finished RF samples, or I/Q for an FPGA) is passed 1:1 to the PARLIO DMA ring | yes |
-| `duc` | the ESP32 takes over the job of the FPGA: it expects the I/Q stream of the COHIRADIAStreamer *I/Q engine*, interpolates (half-band filters + ramp), mixes up with a LUT-NCO (`I·cos − Q·sin`) and drives PARLIO itself | no |
-
-
 The DSP core (`sdr_dsp.c`) and the rate planner (`sdr_plan.c`) come from the
 [COHI-Player-ESP32](https://github.com/radiolab81/COHI-Player-ESP32) (player from SD card). The DSP core has been
 extended here since (see [Changes December 2026](#changes-december-2026-esp32-p4-rev-31-waveshare-esp32-p4-module-dev-kit-14-bit-ad9744)).
@@ -281,6 +273,8 @@ Own board designs are collected per DAC in `dac/<name>/hardware/` (no design fil
   and `SD6` 54 -> 27, both WIFI6 boards `SD15` 45 -> 46. **Existing wiring on these boards has to be changed.**
 * **Pin planner:** Qt tool to wire DAC and board graphically and to create new boards and DACs
   ([tools/pinplanner](tools/pinplanner/)). menuconfig has a new entry "Custom ... directory" for board and DAC.
+* **Raw mode:** starts with a bus width matching the DAC instead of always 8 bit, and logs a warning if `width` does not
+  match the DAC.
 
 ## Changes in v3.1
 
