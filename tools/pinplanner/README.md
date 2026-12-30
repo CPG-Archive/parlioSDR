@@ -10,11 +10,25 @@ pip install PySide6
 python3 tools/pinplanner/pinplanner.py
 ```
 
-Python 3.9 or newer. To use the **Build** button, start the tool from an ESP-IDF terminal. That terminal has its own
-Python environment, so run the two commands above inside it (`python -m pip install PySide6`). Without the button
+Python 3.9 or newer. To use the **Build** button, start the tool from an ESP-IDF terminal. ***That terminal has its own
+Python environment, so run the two commands above inside it (`python -m pip install PySide6`)***. Without the button
 the tool works with any Python; copy the build command from the status bar.
 
 ![pinplaner_build_manual](/www/pinplaner_build_manual.png)
+
+Users with older CPUs, where newest PySide6 and its dependencies are not supported by the CPU architecture, you can install an older version to use the pin planner; the easiest way to do this is with a package manager like uv:
+
+```console
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source "$HOME/.local/bin/env"
+uv --version
+uv python install 3.11
+uv venv --python 3.11 .venv311
+source .venv311/bin/activate
+uv pip install PySide6==6.5.3
+python pinplanner.py
+```
+Even in this non-ESP-IDF environment, you must use the build instructions from the status field to compile your project into firmware.
 
 ## Use
 1. Choose board and DAC, give the project a name (`a-z`, `0-9`, `_`).
