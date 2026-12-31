@@ -10,10 +10,26 @@ from PySide6.QtWidgets import (
     QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem, QToolBar, QVBoxLayout, QWidget)
 
-from model import DATA_SIGNALS, MAX_GPIO, SIGNALS
+from model import DATA_SIGNALS, MAX_GPIO, SIGNALS, pin_findings
 
 ROW, PIN = 24, 16
+FREE, NOTE, CAUTION, ETHERNET = "#ffffff", "#b3e5fc", "#ffd59a", "#7e57c2"
 COLORS = {"error": "#d32f2f", "warning": "#ef8f00", "info": "#1565c0", None: "#2e7d32"}
+
+
+def legend():
+    """Colour key below the drawing."""
+    free = (("free", FREE), ("free, has another function", NOTE), ("free, better avoid", CAUTION),
+            ("Ethernet", ETHERNET))
+    used = (("ok", COLORS[None]), ("info", COLORS["info"]), ("warning", COLORS["warning"]), ("error", COLORS["error"]))
+
+    def keys(items):
+        return " &nbsp; ".join(f'<span style="color:{c};background-color:{c};border:1px solid">&#9608;&#9608;</span>'
+                               f"&nbsp;{t}" if c != FREE else f"&#9633;&nbsp;{t}" for t, c in items)
+
+    label = QLabel(f"GPIO: {keys(free)}<br>connected: {keys(used)}")
+    label.setWordWrap(True)
+    return label
 
 
 def worst(issues, signal):
@@ -80,14 +96,17 @@ class Canvas(QGraphicsView):
                     tip = f"pin {p['pin']}: {label}"
                     if gpio is not None:
                         sig = used.get(gpio)
-                        color = COLORS[worst(issues, sig)] if sig else "#ffffff"
+                        kinds = {kind for kind, _ in pin_findings(board, gpio)}
+                        if sig:
+                            color = COLORS[worst(issues, sig)]
+                        else:
+                            color = CAUTION if "caution" in kinds else NOTE if kinds else FREE
                         if gpio in board.eth_pins():
-                            color = "#7e57c2"
+                            color = ETHERNET
                         self.board_pins[gpio] = QPointF(x, y)
-                        if gpio in board.notes:
-                            tip += "\n" + board.notes[gpio]
+                        for _, text in pin_findings(board, gpio):
+                            tip += f"\nGPIO{gpio}{text}"
                         if gpio in board.reserved:
-                            tip += "\n" + board.reserved[gpio]
                             label += " !"
                         if sig:
                             label = f"{label}  {sig}" if col else f"{sig}  {label}"
@@ -248,8 +267,13 @@ class MainWindow(QMainWindow):
         right.addWidget(self.table)
         right.addWidget(self.issues)
         right.setSizes([600, 250])
+        drawing = QWidget()
+        dv = QVBoxLayout(drawing)
+        dv.setContentsMargins(0, 0, 0, 0)
+        dv.addWidget(self.canvas, 1)
+        dv.addWidget(legend())
         split = QSplitter()
-        split.addWidget(self.canvas)
+        split.addWidget(drawing)
         split.addWidget(right)
         split.setSizes([760, 520])
         central = QWidget()

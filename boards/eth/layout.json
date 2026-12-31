@@ -31,7 +31,7 @@
    "45": "switches the SD card supply (MOSFET gate, 10k to GND)"
  },
  "notes": {
-   "7": "I2C SDA of the board",
-   "8": "I2C SCL of the board"
+   "7": "I2C SDA of the board, with pull-up",
+   "8": "I2C SCL of the board, with pull-up"
  }
 }

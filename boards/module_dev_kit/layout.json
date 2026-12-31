@@ -33,11 +33,16 @@
  },
  "notes": {
    "6": "connected to IO2 of the on-board ESP32-C6",
+   "7": "I2C SDA of the board, with pull-up",
+   "8": "I2C SCL of the board, with pull-up",
    "14": "SDIO bus to the on-board ESP32-C6",
    "15": "SDIO bus to the on-board ESP32-C6",
    "16": "SDIO bus to the on-board ESP32-C6",
    "17": "SDIO bus to the on-board ESP32-C6",
    "18": "SDIO bus to the on-board ESP32-C6",
-   "19": "SDIO bus to the on-board ESP32-C6"
+   "19": "SDIO bus to the on-board ESP32-C6",
+   "32": "connector J9 (I3C) with 2.2k pull-up",
+   "33": "connector J9 (I3C) with 2.2k pull-up",
+   "53": "control input of the on-board audio amplifier (via R52)"
  }
 }

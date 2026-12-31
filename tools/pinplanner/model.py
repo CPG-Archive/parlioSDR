@@ -71,6 +71,25 @@ class Board:
         return pos
 
 
+def pin_findings(board, gpio):
+    """What is known about a GPIO apart from the wiring, as (kind, text); the text follows 'GPIO<n>'.
+
+    kind: 'caution' = better keep free, 'console' = UART0, 'note' = has another function, usually usable.
+    """
+    out = []
+    if gpio in board.reserved:
+        out.append(("caution", f": {board.reserved[gpio]}"))
+    if gpio in board.notes:
+        out.append(("note", f": {board.notes[gpio]}"))
+    if gpio in (37, 38):
+        out.append(("console", " is the UART0 console"))
+    if gpio in (24, 25):
+        out.append(("note", " belongs to USB-Serial-JTAG (switched off in sdkconfig.defaults)"))
+    if 34 <= gpio <= 38 and gpio not in board.eth_pins():
+        out.append(("note", " is a strapping pin"))
+    return out
+
+
 @dataclass
 class Dac:
     id: str
@@ -194,16 +213,8 @@ class Repo:
                 out.append(("error", s, f"GPIO{g} is used by {', '.join(used[g])}"))
             if g in eth:
                 out.append(("error", s, f"GPIO{g} is an Ethernet pin ({eth[g]})"))
-            if g in board.reserved:
-                out.append((level, s, f"GPIO{g}: {board.reserved[g]}"))
-            if g in board.notes:
-                out.append(("info", s, f"GPIO{g}: {board.notes[g]}"))
-            if g in (37, 38):
-                out.append((level, s, f"GPIO{g} is the UART0 console"))
-            if g in (24, 25):
-                out.append(("info", s, f"GPIO{g} belongs to USB-Serial-JTAG (switched off in sdkconfig.defaults)"))
-            if 34 <= g <= 38 and g not in eth:
-                out.append(("info", s, f"GPIO{g} is a strapping pin"))
+            for kind, text in pin_findings(board, g):
+                out.append(("info" if kind == "note" else level, s, f"GPIO{g}{text}"))
             if 39 <= g <= 48 and not ldo_ok:
                 out.append((level, s, f"GPIO{g} needs the I/O LDO at 3300 mV (board.h)"))
             if pos and g not in pos:

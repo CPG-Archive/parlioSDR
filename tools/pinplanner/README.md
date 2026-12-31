@@ -55,6 +55,18 @@ Missing or doubly used GPIOs and Ethernet pins are errors. GPIOs that the board 
 (SD card supply, ESP32-C6 reset), the UART0 console, the I/O voltage of GPIO39..48 and GPIOs that are not on a header
 give warnings or notes. The checks only know what is listed in `boards/<id>/layout.json` and `board.h`.
 
+Free GPIOs are coloured in the drawing before you connect them:
+
+| Colour | Meaning |
+|---|---|
+| white | nothing known |
+| light blue | has another function (I2C, crystal, amplifier, USB, console, strapping pin, ESP32-C6) - check before use |
+| light orange | better keep free (SD card supply, ESP32-C6 reset; `reserved` in `layout.json`) |
+| violet | used by Ethernet |
+
+Hover over a pin to read why. White is no guarantee: the entries in `layout.json` come from a targeted search of the
+schematics, not from a check of every net.
+
 ## New board, new DAC
 * **New board** creates `boards/<id>/`. Enter the pin headers as one row per line (`GPIO7 GND`, a plain number
   means GPIO), an empty line starts the next header. Ethernet pins are copied from the chosen existing board; edit

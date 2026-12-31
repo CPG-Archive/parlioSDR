@@ -32,12 +32,17 @@
    "54": "reset (CHIP_PU) of the on-board ESP32-C6"
  },
  "notes": {
+   "0": "32.768 kHz crystal (connected directly)",
+   "1": "32.768 kHz crystal (connected directly)",
    "6": "connected to IO2 of the on-board ESP32-C6",
+   "7": "I2C SDA of the board, with pull-up",
+   "8": "I2C SCL of the board, with pull-up",
    "14": "SDIO bus to the on-board ESP32-C6",
    "15": "SDIO bus to the on-board ESP32-C6",
    "16": "SDIO bus to the on-board ESP32-C6",
    "17": "SDIO bus to the on-board ESP32-C6",
    "18": "SDIO bus to the on-board ESP32-C6",
-   "19": "SDIO bus to the on-board ESP32-C6"
+   "19": "SDIO bus to the on-board ESP32-C6",
+   "53": "control input of the on-board audio amplifier (via R71)"
  }
 }

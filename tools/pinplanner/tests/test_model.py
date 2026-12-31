@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1]))
-from model import DATA_SIGNALS, Repo, parse_defines  # noqa: E402
+from model import DATA_SIGNALS, Repo, parse_defines, pin_findings  # noqa: E402
 
 ROOT = HERE.parents[3]
 
@@ -59,6 +59,15 @@ class ModelTest(unittest.TestCase):
         for board in self.repo.boards():
             issues = self.repo.validate(self.repo.new_project("t", board, "w16"))
             self.assertEqual([i for i in issues if i[0] != "info"], [], board)
+
+    def test_pin_findings(self):
+        nano = self.repo.boards()["nano"]
+        kinds = lambda g: {k for k, _ in pin_findings(nano, g)}
+        for gpio in (0, 1, 7, 8, 53):
+            self.assertIn("note", kinds(gpio), gpio)
+        self.assertIn("caution", kinds(45))
+        self.assertIn("console", kinds(37))
+        self.assertEqual(kinds(22), set())
 
     def test_generate_and_reload(self):
         p = self.repo.new_project("t", "module_dev_kit", "r2r8")
