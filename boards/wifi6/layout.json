@@ -1,0 +1,61 @@
+{
+ "source": "Waveshare pinout drawing (top view, USB-C at the top), checked against the schematic",
+ "headers": [
+  {
+   "name": "U10 (PICO 2x20), USB-C at the top",
+   "rows": [
+    [{"pin": 1, "label": "GPIO52"}, {"pin": 40, "label": "VBUS"}],
+    [{"pin": 2, "label": "GPIO51"}, {"pin": 39, "label": "VSYS"}],
+    [{"pin": 3, "label": "GND"}, {"pin": 38, "label": "GND"}],
+    [{"pin": 4, "label": "GPIO31"}, {"pin": 37, "label": "EN"}],
+    [{"pin": 5, "label": "GPIO30"}, {"pin": 36, "label": "3V3"}],
+    [{"pin": 6, "label": "GPIO29"}, {"pin": 35, "label": "GPIO20"}],
+    [{"pin": 7, "label": "GPIO28"}, {"pin": 34, "label": "GPIO21"}],
+    [{"pin": 8, "label": "GND"}, {"pin": 33, "label": "GND"}],
+    [{"pin": 9, "label": "GPIO50"}, {"pin": 32, "label": "GPIO22"}],
+    [{"pin": 10, "label": "GPIO49"}, {"pin": 31, "label": "GPIO23"}],
+    [{"pin": 11, "label": "GPIO5"}, {"pin": 30, "label": "RUN"}],
+    [{"pin": 12, "label": "GPIO4"}, {"pin": 29, "label": "GPIO26"}],
+    [{"pin": 13, "label": "GND"}, {"pin": 28, "label": "GND"}],
+    [{"pin": 14, "label": "GPIO3"}, {"pin": 27, "label": "GPIO27"}],
+    [{"pin": 15, "label": "GPIO2"}, {"pin": 26, "label": "GPIO32"}],
+    [{"pin": 16, "label": "GPIO8"}, {"pin": 25, "label": "GPIO33"}],
+    [{"pin": 17, "label": "GPIO7"}, {"pin": 24, "label": "GPIO46"}],
+    [{"pin": 18, "label": "GND"}, {"pin": 23, "label": "GND"}],
+    [{"pin": 19, "label": "GPIO24"}, {"pin": 22, "label": "GPIO47"}],
+    [{"pin": 20, "label": "GPIO25"}, {"pin": 21, "label": "GPIO48"}]
+   ]
+  }
+ ],
+ "reserved": {
+   "45": "switches the SD card supply (MOSFET gate, 10k to GND)",
+   "54": "reset (CHIP_PU) of the on-board ESP32-C6"
+ },
+ "notes": {
+   "0": "32.768 kHz crystal (via R27)",
+   "1": "32.768 kHz crystal (via R31)",
+   "6": "connected to IO2 of the on-board ESP32-C6",
+   "7": "I2C SDA of the board, 2.2k pull-up (codec, camera and display connector)",
+   "8": "I2C SCL of the board, 2.2k pull-up (codec, camera and display connector)",
+   "9": "I2S bus of the on-board ES8311 audio codec",
+   "10": "I2S bus of the on-board ES8311 audio codec",
+   "11": "I2S bus of the on-board ES8311 audio codec",
+   "12": "I2S bus of the on-board ES8311 audio codec",
+   "13": "I2S bus of the on-board ES8311 audio codec",
+   "14": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "15": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "16": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "17": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "18": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "19": "SDIO bus to the on-board ESP32-C6, 51k pull-up",
+   "34": "test point only",
+   "36": "test point only, 10k pull-up",
+   "39": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "40": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "41": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "42": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "43": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "44": "MicroSD card slot, 51k pull-up to LDO VO4",
+   "53": "enable input of the on-board speaker amplifier (NS4150B)"
+ }
+}

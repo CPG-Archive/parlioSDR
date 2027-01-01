@@ -12,6 +12,7 @@ Original author: radiolab81. Extensions by CPG-Archive:
 - **v3.0** (CPG, 26.12.2026): interface optimized for active DAC chips, data communication either via LAN (DHCP or Link Local operation) or USB interface, device identification by parliosdr-xxxxxx.local (see [Changes December 2026](#changes-december-2026-esp32-p4-rev-31-waveshare-esp32-p4-module-dev-kit-14-bit-ad9744) below)
 - **v3.1** (RL81, 29.12.2026): DAC abstraction layer and board selection, both chosen in `idf.py menuconfig`, plus fixes (see [Changes in v3.1](#changes-in-v31))
 - **v3.2** (RL81, 29.12.2026): new Qt pin planner to wire boards and DACs graphically ([tools/pinplanner](tools/pinplanner/)), data lines moved off the SD card and ESP32-C6 reset pins (NANO and WIFI6 boards need rewiring), and `raw` mode now starts with a bus width matching the DAC.
+- **v3.2.1** (RL81, 01.01.2027): support for five boards without Ethernet (WIFI6-DB, WIFI6, Pico, Core-DEV-KIT, Core module), network via USB-NCM only.
 
 For high-speed connection of a DAC/ADC in SDR applications, some new MCUs from Espressif, like the ESP32-P4, offer the PARLIO/Parallel IO Interface.
 https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/parlio/index.html
@@ -237,6 +238,14 @@ DAC and board are wired permanently, so both are selected at compile time with `
 | Waveshare ESP32-P4-WIFI6-DEV-KIT | [boards/wifi6_dev_kit](boards/wifi6_dev_kit/) |
 | Waveshare ESP32-P4-WIFI6-POE-ETH | [boards/wifi6_poe_eth](boards/wifi6_poe_eth/) |
 | Waveshare ESP32-P4-ETH | [boards/eth](boards/eth/) |
+| Waveshare ESP32-P4-WIFI6-DB, USB only | [boards/wifi6_db](boards/wifi6_db/) |
+| Waveshare ESP32-P4-WIFI6, USB only | [boards/wifi6](boards/wifi6/) |
+| Waveshare ESP32-P4-Pico, USB only | [boards/pico](boards/pico/) |
+| Waveshare ESP32-P4-Core-DEV-KIT, USB only | [boards/core_dev_kit](boards/core_dev_kit/) |
+| Waveshare ESP32-P4-Core (module), USB only | [boards/core](boards/core/) |
+
+The boards marked "USB only" have no Ethernet port; the host connects over USB-NCM (see their README for the
+connector). The ETH board and the PICO-format boards carry the DAC signals on the same header positions.
 
 ![board_menucfg1](/www/board_menucfg1.png)
 
@@ -380,6 +389,11 @@ DUC mode via LAN and via USB (Raspberry Pi 4), without underruns.
 * TCP receive settings in `sdkconfig.defaults` (for LAN and USB): `CONFIG_LWIP_TCP_WND_DEFAULT=16384`,
   `CONFIG_LWIP_TCP_RECVMBOX_SIZE=16`, `CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64`, `CONFIG_LWIP_IRAM_OPTIMIZATION=y`.
   A window of 65535 with a mailbox of 64 gave more USB throughput, but raw HF samples arrived choppy.
+
+**Boards without Ethernet** (WIFI6-DB, WIFI6, Pico, Core-DEV-KIT, Core module): USB is the only network connection.
+`board.h` sets `BOARD_HAS_ETH 0`, the Ethernet driver is not started and the host name, mDNS and the control commands work
+as above. On these boards the High-Speed port is a 4-pin 1.25 mm connector (module: pads 35/36), **not** a USB-C
+socket; see the README of the board for wiring and power.
 
 Hardware (Waveshare ESP32-P4-Module-DEV-KIT):
 

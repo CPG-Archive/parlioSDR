@@ -321,14 +321,18 @@ class Repo:
         text = set_define(text, "ADC_CLK_PIN", -1)
         text = set_define(text, "BOARD_NAME", name)
         text = set_define(text, "BOARD_IO_LDO_MV", int(ldo_mv))
-        text = set_define(text, "BOARD_ETH_PHY_ADDR", int(phy_addr))
+        has_eth = tpl.defines.get("BOARD_HAS_ETH", 1) != 0
+        if has_eth:
+            text = set_define(text, "BOARD_ETH_PHY_ADDR", int(phy_addr))
         d.mkdir(parents=True)
-        (d / "board.h").write_text(f"// Created by tools/pinplanner from boards/{template} - "
-                                   f"check the Ethernet pins.\n{text}", encoding="utf-8")
+        check = "check the Ethernet pins" if has_eth else "no Ethernet (USB only)"
+        (d / "board.h").write_text(f"// Created by tools/pinplanner from boards/{template} - {check}.\n{text}",
+                                   encoding="utf-8")
         (d / "layout.json").write_text(json.dumps({"headers": headers, "reserved": {}, "notes": {}}, indent=1) + "\n",
                                        encoding="utf-8")
-        (d / "README.md").write_text(f"# {name}\n\nCreated with tools/pinplanner. Ethernet pins were copied from "
-                                     f"[boards/{template}](../{template}/); check them.\n", encoding="utf-8")
+        note = (f"Ethernet pins were copied from [boards/{template}](../{template}/); check them." if has_eth else
+                f"Without Ethernet, like [boards/{template}](../{template}/): the host connects over USB.")
+        (d / "README.md").write_text(f"# {name}\n\nCreated with tools/pinplanner. {note}\n", encoding="utf-8")
 
 
 def parse_header_text(text):

@@ -1,5 +1,8 @@
 // Board-Auswahl: idf.py menuconfig -> "parlioSDR Board" (Ordner boards/)
 #include "board.h"
+#ifndef BOARD_HAS_ETH
+#define BOARD_HAS_ETH 1          // 0 in board.h: Board ohne Ethernet-PHY, Netzwerk nur ueber USB
+#endif
 
 // DAC-Auswahl: idf.py menuconfig -> "parlioSDR DAC" (Ordner dac/)
 #include "dac.h"
@@ -88,7 +91,7 @@ static void ipmon_task(void *pv) {
     for (;;) {
         const char *src;
         uint32_t ip = eth_ipv4(&src);
-        if (ip != last) {
+        if (s_eth_netif && ip != last) {
             esp_ip4_addr_t a = { .addr = ip };
             ESP_LOGI(TAG, "IPv4-Adresse: " IPSTR " (%s)", IP2STR(&a), src);
             last = ip;
@@ -117,23 +120,16 @@ static void ipmon_task(void *pv) {
     }
 }
 
+#if BOARD_HAS_ETH
 static void got_ip_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Ethernet OK! IP: " IPSTR, IP2STR(&event->ip_info.ip));
 }
 
-void init_ethernet(void) {
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    
+static void init_ethernet(void) {
     esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
     esp_netif_t *eth_netif = esp_netif_new(&netif_cfg);
     s_eth_netif = eth_netif;
-    // Geraetename wie beim STEMlab ("rp-XXXXXX"): parliosdr-XXXXXX aus den letzten 3 Bytes der Ethernet-MAC.
-    // Er dient als mDNS-Name (parliosdr-XXXXXX.local) und wird dem DHCP-Server als Hostname gemeldet.
-    uint8_t eth_mac[6] = {0};
-    if (esp_read_mac(eth_mac, ESP_MAC_ETH) == ESP_OK)
-        snprintf(s_hostname, sizeof(s_hostname), "parliosdr-%02x%02x%02x", eth_mac[3], eth_mac[4], eth_mac[5]);
     esp_netif_set_hostname(eth_netif, s_hostname);
     // AutoIP (CONFIG_LWIP_AUTOIP): Antwortet kein DHCP-Server, waehlt lwIP selbst eine Adresse aus
     // 169.254.0.0/16 (aus der MAC abgeleitet, also bei jedem Start dieselbe). Der DHCP-Client laeuft weiter;
@@ -174,6 +170,23 @@ void init_ethernet(void) {
     ESP_ERROR_CHECK(esp_netif_attach(eth_netif, esp_eth_new_netif_glue(eth_handle)));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_event_handler, NULL));
     ESP_ERROR_CHECK(esp_eth_start(eth_handle));
+}
+#endif // BOARD_HAS_ETH
+
+static void init_network(void) {
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    // Geraetename wie beim STEMlab ("rp-XXXXXX"): parliosdr-XXXXXX aus den letzten 3 Bytes der Ethernet-MAC.
+    // Er dient als mDNS-Name (parliosdr-XXXXXX.local) und wird dem DHCP-Server als Hostname gemeldet.
+    uint8_t eth_mac[6] = {0};
+    if (esp_read_mac(eth_mac, ESP_MAC_ETH) == ESP_OK)
+        snprintf(s_hostname, sizeof(s_hostname), "parliosdr-%02x%02x%02x", eth_mac[3], eth_mac[4], eth_mac[5]);
+#if BOARD_HAS_ETH
+    init_ethernet();
+#else
+    ESP_LOGI(TAG, "Board ohne Ethernet: Netzwerk nur ueber USB (%s)", USB_NET_IP);
+#endif
+    // auch ohne Ethernet noetig: ipmon_task gibt mDNS auf der USB-Schnittstelle bekannt
     xTaskCreatePinnedToCore(ipmon_task, "ipmon", 3072, NULL, 1, NULL, 0);
 }
 
@@ -306,7 +319,7 @@ static void mdns_start(void) {
     if (err != ESP_OK) { ESP_LOGE(TAG, "mdns_service_add: %s", esp_err_to_name(err)); return; }
     // Ethernet-Schnittstelle bei mDNS anmelden (ist sie schon als Standard-Schnittstelle bekannt, meldet
     // die Funktion nur "bereits vorhanden"). ipmon_task loest die Bekanntgabe der Adresse aus.
-    mdns_register_netif(s_eth_netif);
+    if (s_eth_netif) mdns_register_netif(s_eth_netif);
     s_mdns_ok = true;
     ESP_LOGI(TAG, "mDNS: %s.local, Dienst %s.%s Port %d", s_hostname, MDNS_SERVICE, MDNS_PROTO, CTRL_PORT);
 }
@@ -594,11 +607,11 @@ void app_main(void) {
     const duc_hw_t duc_hw = { .dac = &dac, .ring_mem = buffer_a, .ring_mem_bytes = BUFFER_SIZE };
     ESP_ERROR_CHECK(duc_init(&duc_hw));
 
-    // 2. Ethernet & Parlio initialisieren
-    init_ethernet();
+    // 2. Netzwerk & Parlio initialisieren
+    init_network();
     mdns_start();
     if (usb_net_start() != ESP_OK)
-        ESP_LOGW(TAG, "USB-NCM nicht verfuegbar - nur LAN");
+        ESP_LOGW(TAG, "USB-NCM nicht verfuegbar - %s", BOARD_HAS_ETH ? "nur LAN" : "kein Netzwerk!");
     if (g_mode == SDR_MODE_RAW) {
         update_parlio_settings(current_rate, current_width);   // Standard: wie bisher
     } else {

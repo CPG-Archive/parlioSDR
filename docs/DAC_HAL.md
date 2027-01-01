@@ -18,7 +18,8 @@ The HAL only supplies parameters (`dac_desc_t` in `dac/dac.h`); there is no func
 3. Branch in `main/CMakeLists.txt`.
 
 ## Adding a board
-1. Folder `boards/<name>/` with `board.h` and `README.md`.
+1. Folder `boards/<name>/` with `board.h` and `README.md`. A board without Ethernet PHY sets `BOARD_HAS_ETH 0`
+   and needs no RMII/SMI defines; the network then runs over USB only.
 2. Entry in `choice PARLIOSDR_BOARD` in `main/Kconfig.projbuild`.
 3. Branch in `main/CMakeLists.txt`.
 

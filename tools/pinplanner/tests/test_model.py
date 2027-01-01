@@ -25,7 +25,7 @@ class ModelTest(unittest.TestCase):
 
     def test_reads_boards_and_dacs(self):
         boards, dacs = self.repo.boards(), self.repo.dacs()
-        self.assertEqual(len(boards), 5)
+        self.assertEqual(len(boards), 10)
         self.assertEqual({k: d.bits for k, d in dacs.items()}, {"ad9744": 14, "r2r8": 8, "r2r10": 10})
         for b in boards.values():
             pos = b.header_positions()
@@ -68,6 +68,22 @@ class ModelTest(unittest.TestCase):
         self.assertIn("caution", kinds(45))
         self.assertIn("console", kinds(37))
         self.assertEqual(kinds(22), set())
+
+    def test_boards_without_ethernet(self):
+        boards = self.repo.boards()
+        for name in ("wifi6_db", "wifi6", "pico", "core_dev_kit", "core"):
+            self.assertEqual(boards[name].eth_pins(), {}, name)
+            self.assertEqual(boards[name].defines["BOARD_HAS_ETH"], 0, name)
+        # same header positions on all PICO-format boards, so one HAT fits them all
+        def positions(b):
+            pos = boards[b].header_positions()
+            return [pos[g].split()[-1] for s, g in boards[b].default_pins().items() if g >= 0]
+        for name in ("wifi6_db", "wifi6", "pico", "core_dev_kit"):
+            self.assertEqual(positions(name), positions("eth"), name)
+        pads = [p["pin"] for h in boards["core"].headers for r in h["rows"] for p in r]
+        self.assertEqual(sorted(pads), list(range(1, 77)))
+        self.repo.create_board("b3", "x", "pico", "2 3")
+        self.assertNotIn("BOARD_ETH_PHY_ADDR", (self.repo.root / "boards/b3/board.h").read_text())
 
     def test_generate_and_reload(self):
         p = self.repo.new_project("t", "module_dev_kit", "r2r8")

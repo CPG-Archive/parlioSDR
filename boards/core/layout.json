@@ -1,0 +1,59 @@
+{
+ "source": "Waveshare pin definition drawing and module schematic (top view, pad 1 at the top left)",
+ "headers": [
+  {
+   "name": "U1 left pads 1-17 | right pads 55-39",
+   "rows": [
+    [{"pin": 1, "label": "EN"}, {"pin": 55, "label": "GND"}],
+    [{"pin": 2, "label": "GPIO0"}, {"pin": 54, "label": "LDO_VO4"}],
+    [{"pin": 3, "label": "GPIO1"}, {"pin": 53, "label": "LDO_VO3"}],
+    [{"pin": 4, "label": "GPIO2"}, {"pin": 52, "label": "LDO_VO2"}],
+    [{"pin": 5, "label": "GPIO3"}, {"pin": 51, "label": "LDO_VO1"}],
+    [{"pin": 6, "label": "GPIO4"}, {"pin": 50, "label": "GPIO38"}],
+    [{"pin": 7, "label": "GPIO5"}, {"pin": 49, "label": "GPIO37"}],
+    [{"pin": 8, "label": "GPIO6"}, {"pin": 48, "label": "GPIO36"}],
+    [{"pin": 9, "label": "GPIO7"}, {"pin": 47, "label": "GPIO35"}],
+    [{"pin": 10, "label": "GPIO8"}, {"pin": 46, "label": "GPIO34"}],
+    [{"pin": 11, "label": "GPIO9"}, {"pin": 45, "label": "GPIO33"}],
+    [{"pin": 12, "label": "GPIO10"}, {"pin": 44, "label": "GPIO32"}],
+    [{"pin": 13, "label": "GPIO11"}, {"pin": 43, "label": "GPIO31"}],
+    [{"pin": 14, "label": "GPIO12"}, {"pin": 42, "label": "GPIO30"}],
+    [{"pin": 15, "label": "GPIO13"}, {"pin": 41, "label": "GPIO29"}],
+    [{"pin": 16, "label": "GPIO20"}, {"pin": 40, "label": "GPIO28"}],
+    [{"pin": 17, "label": "GPIO21"}, {"pin": 39, "label": "GPIO27"}]
+   ]
+  },
+  {
+   "name": "U1 top pads 76-56 | bottom pads 18-38",
+   "rows": [
+    [{"pin": 76, "label": "3V3"}, {"pin": 18, "label": "GPIO22"}],
+    [{"pin": 75, "label": "3V3"}, {"pin": 19, "label": "GPIO23"}],
+    [{"pin": 74, "label": "VBAT"}, {"pin": 20, "label": "GND"}],
+    [{"pin": 73, "label": "GND"}, {"pin": 21, "label": "DSI_D1_P"}],
+    [{"pin": 72, "label": "GPIO54"}, {"pin": 22, "label": "DSI_D1_N"}],
+    [{"pin": 71, "label": "GPIO53"}, {"pin": 23, "label": "DSI_CLK_N"}],
+    [{"pin": 70, "label": "GPIO52"}, {"pin": 24, "label": "DSI_CLK_P"}],
+    [{"pin": 69, "label": "GPIO51"}, {"pin": 25, "label": "DSI_D0_P"}],
+    [{"pin": 68, "label": "GPIO50"}, {"pin": 26, "label": "DSI_D0_N"}],
+    [{"pin": 67, "label": "GPIO49"}, {"pin": 27, "label": "GND"}],
+    [{"pin": 66, "label": "GPIO48"}, {"pin": 28, "label": "CSI_D0_N"}],
+    [{"pin": 65, "label": "GPIO47"}, {"pin": 29, "label": "CSI_D0_P"}],
+    [{"pin": 64, "label": "GPIO46"}, {"pin": 30, "label": "CSI_CLK_P"}],
+    [{"pin": 63, "label": "GPIO45"}, {"pin": 31, "label": "CSI_CLK_N"}],
+    [{"pin": 62, "label": "GPIO44"}, {"pin": 32, "label": "CSI_D1_N"}],
+    [{"pin": 61, "label": "GPIO43"}, {"pin": 33, "label": "CSI_D1_P"}],
+    [{"pin": 60, "label": "GPIO42"}, {"pin": 34, "label": "GND"}],
+    [{"pin": 59, "label": "GPIO41"}, {"pin": 35, "label": "HS_DM"}],
+    [{"pin": 58, "label": "GPIO40"}, {"pin": 36, "label": "HS_DP"}],
+    [{"pin": 57, "label": "GPIO39"}, {"pin": 37, "label": "GPIO24"}],
+    [{"pin": 56, "label": "GPIO26"}, {"pin": 38, "label": "GPIO25"}]
+   ]
+  }
+ ],
+ "reserved": {},
+ "notes": {
+   "0": "32.768 kHz crystal on the module (10M, 22 pF)",
+   "1": "32.768 kHz crystal on the module (10M, 22 pF)",
+   "36": "10k pull-up on the module (R46)"
+ }
+}
